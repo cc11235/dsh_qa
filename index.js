@@ -580,7 +580,7 @@ export async function apply(ctx, rawConfig = {}) {
         if (action === 'cleanup') {
           const scope = body.scope === 'duplicate' ? 'duplicate' : 'ignored';
           const days = Number.isSafeInteger(body.days) ? Math.max(0, Math.min(3650, body.days)) : 30;
-          const workspace = typeof body.workspace === 'string' ? body.workspace : '';
+          const workspace = typeof body.workspace === 'string' ? body.workspace : null;
           const targets = store.cleanupTargets({ scope, days, workspace });
           if (targets.length === 0) return writeJson(res, 200, { ok: true, deleted: 0, backup: '', scope });
           await store.flush();

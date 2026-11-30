@@ -369,3 +369,60 @@ test('describeCall summarizes a tool invocation', () => {
   assert.equal(describeCall('tool', {}), 'tool: {}');
   assert.equal(describeCall('tool', null), 'tool: (no arguments)');
 });
+
+test('delegated subagent sessions are ignored while normal sessions still capture', async () => {
+  await withCapture(async ({ store, capture }) => {
+    const delegated = [
+      { id: 'sub-1', header: { cwd: 'D:\\demo', origin: 'subagent' }, snapshotEvents: () => [] },
+      { id: 'sub-2', header: { cwd: 'D:\\demo', delegationDepth: 1 }, snapshotEvents: () => [] },
+      { id: 'sub-3', header: { cwd: 'D:\\demo' }, origin: 'subagent', snapshotEvents: () => [] },
+      { id: 'sub-4', header: { cwd: 'D:\\demo' }, delegationDepth: 2, snapshotEvents: () => [] },
+    ];
+    for (const session of delegated) {
+      capture.handle(session, { type: 'user/message', ...userMessage('运行 up.sh 报错了，没有任何反应') });
+      assert.equal(capture.sessions.has(session.id), false, session.id);
+    }
+    assert.equal(store.stats().total, 0);
+    assert.equal(capture.latestWorkspace(), '');
+
+    capture.handle(fakeSession({ id: 's1', cwd: 'D:\\demo' }), {
+      type: 'user/message',
+      ...userMessage('运行 up.sh 报错了，没有任何反应'),
+    });
+    assert.equal(store.stats().total, 1);
+    assert.equal(capture.latestWorkspace(), 'D:\\demo');
+
+    // A tracker built before the origin was known must not stay the latest source.
+    const early = { id: 'sub-9', header: { cwd: 'D:\\demo' }, snapshotEvents: () => [] };
+    capture.ensure(early);
+    early.header.origin = 'subagent';
+    capture.handle(early, { type: 'user/message', ...userMessage('订单页面白屏了') });
+    assert.equal(capture.sessions.has('sub-9'), false);
+    assert.equal(capture.latestWorkspace(), '');
+    assert.equal(store.stats().total, 1);
+  });
+});
+
+test('a verified fix statement waits in 待验证 instead of closing immediately', async () => {
+  await withCapture(async ({ store, capture }) => {
+    const tracker = capture.ensure(fakeSession({ id: 's1', cwd: 'D:\\demo' }));
+    const bug = store.create({
+      title: '退款回调重复入账，金额翻倍',
+      workspace: 'D:\\demo',
+      workspaceName: 'demo',
+      sessionId: 's1',
+      status: 'open',
+    });
+    capture.onAssistantMessage(tracker, {
+      data: { message: { content: [{ type: 'text', text: '已修复退款回调重复入账的问题，测试通过。' }] } },
+      time: Date.now(),
+      seq: 5,
+    });
+    const updated = store.get(bug.id);
+    assert.notEqual(updated.status, 'closed');
+    assert.equal(updated.status, 'verify');
+    assert.ok(updated.autoCloseAt);
+    assert.ok(Date.parse(updated.autoCloseAt) > Date.now());
+    assert.equal(updated.evidence.at(-1).kind, 'resolution');
+  }, { captureAssistant: true });
+});

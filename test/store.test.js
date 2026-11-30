@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { BugStore } from '../lib/store.js';
 import { analyzeToolResult } from '../lib/extract.js';
@@ -758,5 +758,147 @@ test('pendingSummary reports actionable work and mute rules survive reload', asy
     assert.equal(reloaded.listMuteRules().length, 1);
     assert.equal(reloaded.list().length, 4);
     await reloaded.dispose();
+  });
+});
+
+test('two stores on one data file merge their records instead of overwriting', async () => {
+  const dir = await tempDir('qa-store-merge-');
+  try {
+    const file = path.join(dir, 'data.json');
+    const first = await new BugStore({ filePath: file, log: () => {} }).load();
+    const second = await new BugStore({ filePath: file, log: () => {} }).load();
+    first.create(draftInput({ title: '第一个实例写入' }));
+    await first.flush();
+    second.create(draftInput({ title: '第二个实例写入' }));
+    await second.flush();
+
+    const reloaded = await new BugStore({ filePath: file, log: () => {} }).load();
+    const titles = reloaded.list().map(bug => bug.title).sort();
+    assert.deepEqual(titles, ['第一个实例写入', '第二个实例写入']);
+    const ids = reloaded.list().map(bug => bug.id);
+    assert.equal(new Set(ids).size, 2);
+    await first.dispose();
+    await second.dispose();
+    await reloaded.dispose();
+  } finally {
+    await cleanupDir(dir);
+  }
+});
+
+test('a rejected status never leaves partial field changes behind', async () => {
+  const dir = await tempDir('qa-store-atomic-');
+  try {
+    const file = path.join(dir, 'data.json');
+    const store = await new BugStore({ filePath: file, log: () => {} }).load();
+    const bug = store.create(draftInput());
+    assert.throws(() => store.update(bug.id, { title: '被拒绝的标题', status: 'bogus' }));
+    assert.equal(store.get(bug.id).title, '登录接口 500');
+    await store.flush();
+    const parsed = JSON.parse(await readFile(file, 'utf8'));
+    assert.equal(parsed.bugs[0].title, '登录接口 500');
+    await store.dispose();
+  } finally {
+    await cleanupDir(dir);
+  }
+});
+
+test('a corrupt data file is quarantined instead of being overwritten', async () => {
+  const dir = await tempDir('qa-store-quarantine-');
+  try {
+    const file = path.join(dir, 'data.json');
+    await writeFile(file, '{not json', 'utf8');
+    const store = await new BugStore({ filePath: file, log: () => {} }).load();
+    const files = await readdir(dir);
+    assert.ok(files.some(name => name.startsWith('data.json.corrupt-')));
+    assert.equal(store.stats().total, 0);
+    await store.dispose();
+  } finally {
+    await cleanupDir(dir);
+  }
+});
+
+test('a new user report reopens duplicate and cannot-reproduce records', async () => {
+  await withStore(async store => {
+    const base = {
+      workspace: 'D:\\demo',
+      workspaceName: 'demo',
+      sessionId: 's1',
+      sessionTitle: '日志系统',
+      evidence: { kind: 'user-report', excerpt: '又出现了' },
+    };
+    const master = store.recordUserReport({
+      ...base,
+      draft: { title: '业务明细和日志总量为什么都是0', severity: 'major' },
+    });
+    const duplicate = store.create(draftInput({
+      title: '订单详情白屏',
+      workspace: 'D:\\demo',
+      status: 'open',
+      source: 'user',
+    }));
+    store.mergeBugs(master.bug.id, [duplicate.id]);
+    assert.equal(store.get(duplicate.id).status, 'duplicate');
+
+    // Reporting the merged duplicate again must reach the master, not the tombstone.
+    const repeat = store.recordUserReport({
+      ...base,
+      draft: { title: '订单详情白屏', severity: 'major' },
+    });
+    assert.equal(repeat.created, false);
+    assert.equal(repeat.bug.id, master.bug.id);
+    // 1 (master) + 1 (merged duplicate occurrence) + 1 (this repeat)
+    assert.equal(repeat.bug.occurrence, 3);
+    assert.equal(repeat.bug.status, 'open');
+
+    // cannot-reproduce is terminal as well: a fresh sighting brings it back.
+    const lost = store.create(draftInput({
+      title: '导出按钮无响应',
+      workspace: 'D:\\demo',
+      status: 'cannot-reproduce',
+      source: 'user',
+    }));
+    const again = store.recordUserReport({
+      ...base,
+      draft: { title: '导出按钮无响应', severity: 'major' },
+    });
+    assert.equal(again.bug.id, lost.id);
+    assert.equal(again.bug.status, 'open');
+    assert.equal(again.reopened, true);
+  });
+});
+
+test('cleanupTargets keeps every project for null and the unclassified bucket for an empty path', async () => {
+  await withStore(async store => {
+    const unclassified = store.create(draftInput({ title: '未归类', workspace: '', status: 'ignored' }));
+    const demo = store.create(draftInput({ title: '有项目', workspace: 'D:\\demo', status: 'ignored' }));
+    const now = Date.now() + 1000;
+    assert.deepEqual(
+      store.cleanupTargets({ scope: 'ignored', days: 0, now }).map(bug => bug.id),
+      [unclassified.id, demo.id],
+    );
+    assert.deepEqual(
+      store.cleanupTargets({ scope: 'ignored', days: 0, workspace: '', now }).map(bug => bug.id),
+      [unclassified.id],
+    );
+    assert.deepEqual(
+      store.cleanupTargets({ scope: 'ignored', days: 0, workspace: 'D:\\demo', now }).map(bug => bug.id),
+      [demo.id],
+    );
+  });
+});
+
+test('findResolutionTarget ignores defects older than the matching window', async () => {
+  await withStore(async store => {
+    const bug = store.create(draftInput({
+      workspace: 'D:\\demo',
+      sessionId: 's1',
+      title: '业务明细和日志总量为什么都是0',
+    }));
+    bug.updatedAt = new Date(Date.now() - 40 * 86400000).toISOString();
+    assert.equal(store.findResolutionTarget({
+      workspace: 'D:\\demo',
+      sessionId: 's1',
+      snippet: '已修复业务明细和日志总量为0的问题',
+    }), null);
   });
 });

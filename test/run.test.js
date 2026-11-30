@@ -502,3 +502,31 @@ test('tool failures dedupe, reopen, and verify on a successful rerun', async () 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('a run command crash with a bare Error or exception class is a project defect', () => {
+  const connection = analyzeToolResult({
+    tool: 'ops_bash',
+    args: { command: 'node app.js' },
+    text: 'Error: connect ECONNREFUSED 127.0.0.1:5432\n    at src/db.js:10:5\n[exit code: 1]',
+    isError: true,
+  });
+  assert.ok(connection);
+  assert.match(connection.title, /命令执行失败/);
+  assert.match(connection.description, /ECONNREFUSED/);
+
+  const python = analyzeToolResult({
+    tool: 'ops_bash',
+    args: { command: 'python main.py' },
+    text: 'ValueError: invalid literal for int()\n  File "src/app.py", line 12',
+    isError: true,
+  });
+  assert.ok(python);
+
+  const dependency = analyzeToolResult({
+    tool: 'ops_bash',
+    args: { command: 'node app.js' },
+    text: 'Error: connect ECONNREFUSED 127.0.0.1:5432\n    at D:/demo/node_modules/express/lib/router.js:100:1\n[exit code: 1]',
+    isError: true,
+  });
+  assert.equal(dependency, null);
+});

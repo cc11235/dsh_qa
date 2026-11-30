@@ -259,3 +259,13 @@ test('analyzeAssistantText caps defects at two per message', () => {
   ].join('\n'));
   assert.equal(result.bugs.length, 2);
 });
+
+test('analyzeAssistantText does not read questions or plans as fix statements', () => {
+  assert.equal(analyzeAssistantText('这个缺陷是否已修复？').resolutions.length, 0);
+  assert.equal(analyzeAssistantText('是否需要再修复一次？').resolutions.length, 0);
+  assert.equal(analyzeAssistantText('修复方案如下：').resolutions.length, 0);
+
+  const statement = analyzeAssistantText('已修复登录校验，测试通过。');
+  assert.equal(statement.resolutions.length, 1);
+  assert.equal(statement.resolutions[0].verified, true);
+});

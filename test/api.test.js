@@ -513,3 +513,31 @@ test('cleanup removes ignored defects older than the cutoff with a backup', asyn
     assert.equal(state.bugs.length, 0);
   });
 });
+
+test('cleanup with an explicit unclassified workspace leaves other projects alone', async () => {
+  await withApi(async ({ routes }) => {
+    const action = routeOf(routes, '/action');
+    const create = async payload => (await invokeRoute(action, {
+      method: 'POST',
+      body: jsonBody({ action: 'create', ...payload }),
+    })).res.json.bug;
+    const unclassified = await create({ title: '未归类缺陷' });
+    const scoped = await create({ title: '有项目缺陷', workspace: 'D:\\demo' });
+    assert.equal(unclassified.workspace, '');
+    for (const bug of [unclassified, scoped]) {
+      await invokeRoute(action, {
+        method: 'POST',
+        body: jsonBody({ action: 'update', id: bug.id, status: 'ignored' }),
+      });
+    }
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const cleaned = await invokeRoute(action, {
+      method: 'POST',
+      body: jsonBody({ action: 'cleanup', scope: 'ignored', days: 0, workspace: '' }),
+    });
+    assert.equal(cleaned.res.statusCode, 200);
+    assert.equal(cleaned.res.json.deleted, 1);
+    const state = (await invokeRoute(routeOf(routes, '/state'))).res.json;
+    assert.deepEqual(state.bugs.map(bug => bug.title), ['有项目缺陷']);
+  });
+});

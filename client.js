@@ -769,6 +769,21 @@ window.__ModuleLoader__.load({
       ]);
     }
 
+    function draftFromBug(bug) {
+      return {
+        title: bug.title,
+        description: bug.description || '',
+        severity: bug.severity,
+        module: bug.module || '',
+        assignee: bug.assignee || '',
+        priority: bug.priority || 'normal',
+        dueAt: bug.dueAt ? bug.dueAt.slice(0, 10) : '',
+        fixVersion: bug.fixVersion || '',
+        foundVersion: bug.foundVersion || '',
+        tags: Array.isArray(bug.tags) ? bug.tags : [],
+      };
+    }
+
     function Drawer({ bug, onClose, onTransition, onDelete, onSaveEdit, onVerify, onMerge, onMute, onUnmute, onUndo, muteRules, allBugs, busy }) {
       const [note, setNote] = useState('');
       const [editing, setEditing] = useState(false);
@@ -794,18 +809,7 @@ window.__ModuleLoader__.load({
         setVerifyNote('');
         setMergeTarget('');
         setMergeConfirm(false);
-        setDraft({
-          title: bug.title,
-          description: bug.description || '',
-          severity: bug.severity,
-          module: bug.module || '',
-          assignee: bug.assignee || '',
-          priority: bug.priority || 'normal',
-          dueAt: bug.dueAt ? bug.dueAt.slice(0, 10) : '',
-          fixVersion: bug.fixVersion || '',
-          foundVersion: bug.foundVersion || '',
-          tags: Array.isArray(bug.tags) ? bug.tags : [],
-        });
+        setDraft(draftFromBug(bug));
       }, [bug.id]);
 
       const onCloseRef = useRef(onClose);
@@ -821,7 +825,7 @@ window.__ModuleLoader__.load({
       }, []);
 
       function startEdit() {
-        setDraft({ title: bug.title, description: bug.description || '', severity: bug.severity, module: bug.module || '' });
+        setDraft(draftFromBug(bug));
         setEditing(true);
       }
 
@@ -1879,22 +1883,27 @@ window.__ModuleLoader__.load({
       const requestCleanup = useCallback(scope => {
         const count = cleanupCounts[scope];
         if (!count) return;
+        const workspace = project === 'all' ? null : project;
+        const projectName = project === 'all'
+          ? '全部项目'
+          : ((projects.find(item => item.path === project) || {}).name || (project === '' ? '未归类' : project));
         setCleanupOpen(false);
         setDeletePending({
           kind: 'cleanup',
           scope,
+          workspace,
           count,
           title: '清理缺陷',
-          message: `将清理 ${count} 条${scope === 'ignored' ? '已忽略超过 30 天' : '重复'}的缺陷，删除前会自动备份当前数据文件。是否继续？`,
+          message: `将清理「${projectName}」中 ${count} 条${scope === 'ignored' ? '已忽略超过 30 天' : '重复'}的缺陷，删除前会自动备份当前数据文件。是否继续？`,
         });
-      }, [cleanupCounts]);
+      }, [cleanupCounts, project, projects]);
 
       const runDelete = useCallback(async () => {
         if (!deletePending) return;
         const pending = deletePending;
         const payload = pending.kind === 'bulk'
           ? { action: 'bulkDelete', ids: pending.ids }
-          : { action: 'cleanup', scope: pending.scope, days: 30, workspace: project === 'all' ? '' : project };
+          : { action: 'cleanup', scope: pending.scope, days: 30, workspace: pending.workspace };
         const result = await mutate(payload);
         if (result) {
           const deleted = Number.isSafeInteger(result.deleted) ? result.deleted : 0;
@@ -1904,7 +1913,7 @@ window.__ModuleLoader__.load({
           if (pending.kind === 'bulk') setSelectedIds(new Set());
         }
         setDeletePending(null);
-      }, [deletePending, mutate, project]);
+      }, [deletePending, mutate]);
 
       const onTransition = useCallback(async (id, next, note) => {
         const ok = await mutate({ action: 'update', id, status: next, note: note || '' });
@@ -1973,14 +1982,55 @@ window.__ModuleLoader__.load({
         return ok;
       }, [mutate]);
 
-      const downloadExport = () => {
-        const link = document.createElement('a');
-        link.href = `${API}/export?format=${encodeURIComponent(exportFormat)}`;
-        link.download = '';
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setToast(`已导出 ${exportFormat.toUpperCase()}`);
+      const downloadExport = async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15000);
+        try {
+          let response = null;
+          try {
+            response = await fetch(`${API}/export?format=${encodeURIComponent(exportFormat)}`, {
+              signal: controller.signal,
+              cache: 'no-store',
+            });
+          } catch (fetchError) {
+            if (fetchError.name === 'AbortError') throw new Error('导出超时，请稍后重试');
+            throw new Error('导出失败，请检查网络后重试');
+          }
+          if (!response.ok) {
+            let detail = '';
+            try {
+              const text = await response.text();
+              try {
+                const data = JSON.parse(text);
+                detail = data && data.error ? data.error : '';
+              } catch {
+                detail = text.trim();
+              }
+            } catch {
+              detail = '';
+            }
+            throw new Error(detail || `导出失败（HTTP ${response.status}）`);
+          }
+          const blob = await response.blob();
+          const objectUrl = URL.createObjectURL(blob);
+          try {
+            const link = document.createElement('a');
+            link.href = objectUrl;
+            link.download = '';
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+          } finally {
+            setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+          }
+          setToast(`已导出 ${exportFormat.toUpperCase()}`);
+        } catch (exportError) {
+          setToast(exportError.name === 'AbortError'
+            ? '导出超时，请稍后重试'
+            : (exportError.message || '导出失败'));
+        } finally {
+          clearTimeout(timer);
+        }
       };
 
       const onImportFile = async event => {

@@ -4,10 +4,10 @@ import { backfillSessions } from '../lib/backfill.js';
 import { Capture } from '../lib/capture.js';
 import { cleanupDir, newStore, tempDir } from './helpers.js';
 
-async function withBackfill(fn) {
+async function withBackfill(fn, config = {}) {
   const dir = await tempDir('qa-backfill-');
   const store = await newStore(dir);
-  const capture = new Capture({ store, config: {}, log: () => {} });
+  const capture = new Capture({ store, config, log: () => {} });
   try {
     return await fn({ store, capture });
   } finally {
@@ -222,7 +222,38 @@ test('backfill applies only resolutions from assistant text, never new defects',
     assert.equal(result.created, 0);
     assert.equal(store.stats().total, 1);
     assert.equal(store.get(bug.id).status, 'verify');
+  }, { captureAssistant: true });
+});
+
+test('backfill honors the captureAssistant switch for assistant text', async () => {
+  const scenario = store => store.create({
+    title: '退款回调重复入账，金额翻倍',
+    workspace: 'D:\\demo',
+    workspaceName: 'demo',
+    sessionId: 'old-1',
+    status: 'open',
   });
+  const events = [assistantEvent('已修复退款回调重复入账的问题。', 6000)];
+
+  await withBackfill(async ({ store, capture }) => {
+    const bug = scenario(store);
+    const sessionQuery = service({
+      records: [record('old-1')],
+      snapshots: { 'old-1': snapshot('old-1', 'D:\\demo', events) },
+    });
+    await backfillSessions({ store, capture, sessionQuery });
+    assert.equal(store.get(bug.id).status, 'open', 'default config keeps the status');
+  });
+
+  await withBackfill(async ({ store, capture }) => {
+    const bug = scenario(store);
+    const sessionQuery = service({
+      records: [record('old-1')],
+      snapshots: { 'old-1': snapshot('old-1', 'D:\\demo', events) },
+    });
+    await backfillSessions({ store, capture, sessionQuery });
+    assert.equal(store.get(bug.id).status, 'verify', 'captureAssistant applies the fix statement');
+  }, { captureAssistant: true });
 });
 
 test('backfill skips an unchanged session on the next run', async () => {
