@@ -27,7 +27,7 @@ It tracks newly discovered bugs, bugs being fixed, fixes awaiting regression, an
 - **Defect list**: filter by project, severity, status, module and keyword; inspect evidence, history and notes.
 - **Calendar**: monthly view of new, fixed and changed defects, with per-day details.
 - **Bulk actions**: select one, many or all visible defects and close, ignore or mark them for verification; ignored and duplicate records can be bulk-deleted.
-- **Cleanup**: the **清理** button removes ignored defects older than 30 days or duplicates for the current project, backing up the data file first; closed defects are kept for trends and regression checks.
+- **Cleanup**: the **清理** button removes ignored defects older than 30 days or duplicates for the current project, backing up the data file first; closed defects are kept for trends and regression checks. “All projects” cleans every project, while “Unclassified” only cleans records without a project path.
 - **Activity feed**: creation, status changes, evidence and notes in chronological order.
 - **Agent tools**: six core tools that accept `id / title / query / latest`.
 - **Manual fallback**: create, edit, annotate, delete or ignore defects that were captured incorrectly.
@@ -50,7 +50,7 @@ Only DSH session events are read; no extra model request is made.
 | A user message describes a real symptom such as “did not start”, “no response”, “cannot”, “error”, “wrong value”, “data is 0”, “includes another tenant”, “redirects to localhost” | Record a user report in `Open`; merge similar reports in the same session |
 | The user says “fixed”, “works now”, “resolved” | Close the most recent active defect in that session |
 | A `git commit` subject matching `fix(scope): ...` links to an existing defect | Attach Git commit evidence and move it to `Verify` |
-| Assistant text contains an explicit bug/fix statement (requires `captureAssistant`) | Extract a candidate or advance status; disabled by default |
+| Assistant text contains an explicit bug/fix statement (requires `captureAssistant`) | Extract a candidate or advance status; disabled by default, and historical backfill obeys the same switch |
 
 Assistant-text extraction is disabled by default to avoid treating requirement lists, status legends and design notes as defects. Status is maintained primarily through `qa_begin_fix` and `qa_mark_fixed`.
 
@@ -134,7 +134,7 @@ A model can also pass a commit explicitly:
 
 ## Status
 
-`Pending → Open → In progress → Verify → Closed`, plus `Cannot reproduce`, `Duplicate` and `Ignored`. Every transition records time, actor and note.
+`Pending → Open → In progress → Verify → Closed`, plus `Cannot reproduce`, `Duplicate` and `Ignored`. Every transition records time, actor and note. A `Duplicate` or `Cannot reproduce` record that receives a fresh user report in the same project reopens as `Open`; when the duplicate was merged, the report lands on its master.
 
 - **User report**: enters `Open` directly; no manual confirmation.
 - **Automatic capture**: tool/build candidates enter `Pending`.
@@ -232,6 +232,7 @@ Override the `qa-guardian` row in the profile `cordis.patch.yml`:
 ## Data and permissions
 
 - Data file: `~/.dsh/qa-guardian/data.json` (atomic writes, preserved across restarts).
+- When several instances share one data file, each write takes a file lock and merges records the other instance added, so the last writer cannot silently drop them. A data file that cannot be parsed is renamed to `data.json.corrupt-<timestamp>` instead of being overwritten with an empty board.
 - Panel APIs: `/api/qa-guardian/state`, `/api/qa-guardian/action`, `/api/qa-guardian/events` (SSE) and `/api/qa-guardian/health`; loopback and same-origin requests only.
 - The plugin does not read project file contents. It reads DSH session events (tool names, tool output, user/assistant text), the session workspace, and `git commit` calls/output in the current session. Historical backfill uses DSH `sessionQuery`.
 - Disabling the plugin stops automatic capture but retains data; re-enabling resumes from new session events.
@@ -243,6 +244,7 @@ Override the `qa-guardian` row in the profile `cordis.patch.yml`:
 - User-report extraction is conservative about requirements, design questions and configuration notes; very short or implicit reports may be missed. Use `qa_from_user_report` to add them.
 - Assistant-text extraction is off by default; when enabled it can still misclassify plans or documentation.
 - Backfill covers top-level sessions in the recent window and skips subagent and delegated-review sessions to avoid quoting review context.
+- Live capture also skips subagent and delegated sessions: their prompts never become user reports, and their tool failures stay out of the board.
 - Git parsing covers conventional fix commits in the current session only. Historical `git log` is not scanned, and messages such as “fix login” require an explicit `commit` argument.
 - Git commits are evidence, not verification; matching does not replace tests.
 - Only DSH session signals are covered; external defect systems and Jira are not synchronized.

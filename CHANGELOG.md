@@ -20,9 +20,19 @@
 - 自动关闭在下次加载或每 5 分钟巡检时执行，并写入「自动关闭」证据。
 - 单条删除、批量删除和清理都会先生成数据备份，并清理合并关系中的悬空引用。
 
+#### 修复
+
+- 子会话（subagent）的委派文本不再被登记为用户反馈，子会话内的工具失败也不再进入看板。
+- 用户再次反馈命中「重复」或「无法复现」记录时会重开为「待修复」；重复项已合并时记到主缺陷。
+- 多个实例共用同一数据文件时加文件锁并合并对方记录，避免后写覆盖先写；无法解析的数据文件改名为 `data.json.corrupt-*` 保留。
+- 拒绝未知状态时不再留下部分字段修改；清理入口的「全部项目」与「未归类」不再混淆。
+- 详情页编辑后保存不再清空负责人、优先级、截止日期、版本和标签；导出失败会提示错误而不是假成功。
+- 助手修复表述不再把问句当结论；`verified` 进入「待验证」并走 24 小时观察窗；历史回填遵守 `captureAssistant` 开关。
+- 运行命令的通用异常（`Error:`、`ValueError`、`ECONNREFUSED` 等）可被识别，`node_modules` 堆栈不再算项目缺陷。
+
 #### 验证
 
-- `npm test`：212 个测试通过。
+- `npm test`：224 个测试通过。
 
 ### English
 
@@ -42,9 +52,19 @@
 - Auto-close runs on load or the 5-minute sweep and records `auto-close` evidence.
 - Single delete, bulk delete and cleanup back up the data file first and prune dangling merge links.
 
+#### Fixed
+
+- Delegated subagent prompts are no longer recorded as user reports, and tool failures inside subagent sessions stay out of the board.
+- A fresh user report reopens a `Duplicate` or `Cannot reproduce` record as `Open`; merged duplicates forward the report to their master.
+- Instances sharing one data file take a file lock and merge each other's records instead of overwriting them; an unparsable data file is kept as `data.json.corrupt-*`.
+- Rejecting an unknown status no longer leaves partial field changes behind; the cleanup dialog no longer confuses "All projects" with "Unclassified".
+- Saving the drawer after editing keeps assignee, priority, due date, versions and tags; a failed export reports the error instead of claiming success.
+- Assistant fix statements are no longer inferred from questions, `verified` enters `Verify` with the 24-hour window, and backfill obeys `captureAssistant`.
+- Generic runtime exceptions (`Error:`, `ValueError`, `ECONNREFUSED`, …) are recognized, while `node_modules` stack frames no longer count as project defects.
+
 #### Verification
 
-- `npm test`: 212 tests passed.
+- `npm test`: 224 tests passed.
 
 ## 0.2.2 - 2026-11-27
 
