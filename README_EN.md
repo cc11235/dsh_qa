@@ -20,13 +20,13 @@ It tracks newly discovered bugs, bugs being fixed, fixes awaiting regression, an
 - **Saved views**: keep project/status/severity/source/module/priority/owner/search filters in local browser storage.
 - **Export, import and backup**: JSON/CSV/Markdown export, JSON import with automatic backup, and seven retained backup copies.
 - **Historical backfill**: user reports from earlier sessions can be replayed through `qa_backfill_sessions`.
-- **Not recorded**: DSH tool-call failures (`Unknown tool`, invalid arguments, sandbox or approval denials, cancellations), arbitrary command failures without a project source location, environment problems, and requirement changes.
+- **Not recorded**: DSH tool-call failures (`Unknown tool`, invalid arguments, sandbox or approval denials, cancellations), arbitrary command failures without a project source location, build/test/run failures from ordinary development (capture off and not a QA session), environment problems, and requirement changes.
 - **Status updates**: a failed command that succeeds on rerun moves to `Verify`; a recurring defect is reopened.
 - **Live views**: board, list and calendar receive changes over SSE, with a 15-second polling fallback.
 - **QA board**: Pending → Open → In progress → Verify. Closed defects leave the board; use the “closed N” link to open them in the list.
 - **Defect list**: filter by project, severity, status, module and keyword; inspect evidence, history and notes.
 - **Calendar**: monthly view of new, fixed and changed defects, with per-day details.
-- **Bulk actions**: select one, many or all visible defects and close, ignore or mark them for verification; ignored and duplicate records can be bulk-deleted.
+- **Bulk actions**: select one, many or all visible defects, or select a whole board column from its header, then close, ignore or mark them for verification; ignored and duplicate records can be bulk-deleted.
 - **Cleanup**: the **清理** button removes ignored defects older than 30 days or duplicates for the current project, backing up the data file first; closed defects are kept for trends and regression checks. “All projects” cleans every project, while “Unclassified” only cleans records without a project path.
 - **Activity feed**: creation, status changes, evidence and notes in chronological order.
 - **Agent tools**: six core tools that accept `id / title / query / latest`.
@@ -38,12 +38,14 @@ After installation and activation, the sidebar shows **QA 缺陷追踪**. Clicki
 
 ## Automatic capture and linking
 
+The board records three kinds of problems: functional defects, findings from a QA pass the user asked for, and bugs surfaced during comprehensive testing. Builds, tests and runs that fail during ordinary development are not defects and are not captured by default; they enter the board only when the capture switch is on or the user asked for a QA / full-test pass.
+
 Only DSH session events are read; no extra model request is made.
 
 | Signal | Result |
 | --- | --- |
-| A project check (`npm test`, `pnpm build`, `tsc`, `pytest`, `go test`, `dotnet build`, lint, etc.) exits non-zero with a real error/test failure | Create or merge a defect in `Pending` |
-| A project runtime command (`node`, `python`, `go run`, `npm run dev`, etc.) throws with a stack pointing into project source | Create a defect in `Pending` |
+| A project check (`npm test`, `pnpm build`, `tsc`, `pytest`, `go test`, `dotnet build`, lint, etc.) exits non-zero with a real error/test failure | Not captured by default; create or merge a defect in `Pending` only with the capture switch on or inside a QA session |
+| A project runtime command (`node`, `python`, `go run`, `npm run dev`, etc.) throws with a stack pointing into project source | Same as above: only with the capture switch on or inside a QA session |
 | The same workspace and error signature appear again | Increment occurrence; reopen a closed or verified defect |
 | The signature is muted | Increment the rule hit counter only; resume capture when the rule expires or is removed |
 | A failed check/runtime command succeeds on rerun | Move the matching defect to `Verify` |
@@ -125,6 +127,16 @@ A model can also pass a commit explicitly:
 - Bulk deletion records one summary entry in the activity feed and prunes dangling merge links.
 - The latest seven backups are kept beside the data file.
 
+## Archive
+
+Archiving hides records without deleting them, which keeps closed or ignored defects from piling up:
+
+- **Automatic**: closed/ignored defects are archived after 30 quiet days by default; change the window or turn it off in the panel settings.
+- **Manual**: select rows in the list and choose **归档**, or archive a single record.
+- **View and restore**: pick the **已归档** status filter to see archived records and choose **恢复** to bring them back into the board, stats and activity.
+- Archived records are excluded from the board, stats, project list, activity summary and pending work; export and backups still contain everything.
+- Archiving keeps the status, evidence, notes and history; physical deletion still only happens through cleanup or delete.
+
 ## Export and import
 
 - Export JSON, CSV or Markdown from the header.
@@ -146,6 +158,24 @@ A model can also pass a commit explicitly:
 - **Fallback scope**: once a QA status tool has been called within 10 minutes, automatic transitions stop; set `autoStatusFallback:false` to leave status entirely to the model.
 
 Severity values: Blocker, Critical, Major, Minor.
+
+## Fix-completion verdict
+
+Defects leave `In progress` on evidence rather than on a user saying “it is fixed”:
+
+| Evidence | Result | Default window |
+| --- | --- | --- |
+| The same failing command now passes | Verify | 24 hours |
+| A matching `fix(...)` Git commit | Verify | 24 hours |
+| A project check passes after editing the defect's module | Verify | 48 hours |
+| `qa_mark_fixed` without independent evidence | Verify | 72 hours |
+| No completion evidence for a long time (default 2 hours) | Verify, tagged “unconfirmed” | 72 hours |
+
+- A defect closes automatically when its window ends without objection; a fresh user report or a recurring failure sends it back to `In progress` and restarts the window.
+- Blockers never auto-close and always wait for a human.
+- When the verify queue passes the warning count (default 20), the panel asks for a batch confirm or a push-back, so the queue drains instead of growing.
+- When one module has several defects in progress, a green check does not bind to any of them; a human decides which one is fixed.
+- Every threshold above is configurable in the panel settings (gear beside the panel title) and stored in the data file, so it survives a restart.
 
 ## Labels and filtering
 
@@ -228,6 +258,8 @@ Override the `qa-guardian` row in the profile `cordis.patch.yml`:
     dataDir: ""              # default ~/.dsh/qa-guardian
     currentUser: ""          # empty = DSH account name, OS username fallback; set to force an override
 ```
+
+The fix-completion and capture thresholds are not row config: adjust them in the panel settings (gear beside the panel title), which also holds auto-archive limits. They live in the `settings` field of `data.json`, override the defaults above, and survive a restart.
 
 ## Data and permissions
 

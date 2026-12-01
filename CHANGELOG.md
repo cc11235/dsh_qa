@@ -12,6 +12,8 @@
 - 待办摘要：`qa_list_bugs` 返回未分诊、待验证、自动关闭、致命、超期和停滞摘要，推动模型主动处理。
 - 批量删除：只允许「已忽略 / 重复」，删除前自动备份，并在追踪动态记录一条汇总。
 - 清理入口：顶部「清理」按项目清理已忽略超过 30 天或重复项；已关闭缺陷保留，用于趋势与回归判断。
+- 修复完成判定：按证据分级推进缺陷（复跑通过 / Git 提交 / 编辑后检查通过 / 模型声明 / 超时无证据），每级带独立观察窗口，待验证队列到期自动排空；致命缺陷始终人工确认。
+- 面板设置（标题旁齿轮按钮）：可配置各级观察窗口、修复中停滞转待验证小时、待验证预警条数、弱证据是否自动关闭、是否捕获日常命令失败与 QA 模式时长，保存于数据文件，重启后保留。
 
 #### 改进
 
@@ -19,6 +21,9 @@
 - 模型验证通过不再直接关闭，关闭前保留人工观测窗口。
 - 自动关闭在下次加载或每 5 分钟巡检时执行，并写入「自动关闭」证据。
 - 单条删除、批量删除和清理都会先生成数据备份，并清理合并关系中的悬空引用。
+- 捕获口径：日常开发中 DSH 自己跑构建/测试/运行的失败不再登记为缺陷，只记录功能缺陷、用户要求做 QA 以及全面测试中发现的问题；设置页可开关「捕获开发过程中的命令失败」，并配置 QA 模式持续时长。
+- 看板每一列列头新增「全选本列」复选框，可单独选中某个状态的全部缺陷；原有的「全选当前看板」保留。
+- 归档：已关闭 / 已忽略超过默认 30 天自动归档，也可手动归档；列表新增「已归档」筛选与批量恢复。归档不删除记录，导出与备份仍包含全部数据，归档项不计入看板、统计与待办。
 
 #### 修复
 
@@ -29,10 +34,13 @@
 - 详情页编辑后保存不再清空负责人、优先级、截止日期、版本和标签；导出失败会提示错误而不是假成功。
 - 助手修复表述不再把问句当结论；`verified` 进入「待验证」并走 24 小时观察窗；历史回填遵守 `captureAssistant` 开关。
 - 运行命令的通用异常（`Error:`、`ValueError`、`ECONNREFUSED` 等）可被识别，`node_modules` 堆栈不再算项目缺陷。
+- 归档主缺陷时同时归档其合并出的重复项，避免出现指向隐藏主缺陷的可见记录。
+- 已归档记录不再吸收同签名的工具失败，复现时新建记录。
+- 多实例合并时保留归档标记，并发编辑不会让已归档记录重新回到看板。
 
 #### 验证
 
-- `npm test`：224 个测试通过。
+- `npm test`：247 个测试通过。
 
 ### English
 
@@ -44,6 +52,8 @@
 - Pending summary in `qa_list_bugs` covering untriaged, pending verification, scheduled closes, blockers, overdue and stalled defects.
 - Bulk delete for ignored and duplicate defects, with an automatic backup and one summary activity entry.
 - Cleanup dialog for ignored defects older than 30 days and duplicates, scoped to the current project; closed defects stay.
+- Fix-completion verdict: evidence levels (rerun pass / Git commit / post-edit check / model claim / timeout) each carry their own observation window, so the verify queue always drains; blockers always wait for a human.
+- Panel settings (gear beside the panel title): configure observation windows, stale-progress hours, verify-queue warning count, weak-evidence auto close, failure capture and QA-mode hours; stored in the data file and kept across restarts.
 
 #### Changed
 
@@ -51,6 +61,9 @@
 - Model verification no longer closes immediately; a human observation window is preserved.
 - Auto-close runs on load or the 5-minute sweep and records `auto-close` evidence.
 - Single delete, bulk delete and cleanup back up the data file first and prune dangling merge links.
+- Capture policy: build/test/run failures from ordinary development no longer create defects; only functional defects, user-requested QA and comprehensive-test findings are recorded. The settings page toggles failure capture and sets how long a QA request stays active.
+- Each board column header now has a select-column checkbox, so one column can be selected in one click; the board-wide select-all remains.
+- Archive: closed/ignored defects are archived after 30 quiet days by default (or manually); the list gains an archived filter and bulk restore. Archiving never deletes records, export and backups keep everything, and archived items are excluded from the board, stats and pending work.
 
 #### Fixed
 
@@ -61,10 +74,13 @@
 - Saving the drawer after editing keeps assignee, priority, due date, versions and tags; a failed export reports the error instead of claiming success.
 - Assistant fix statements are no longer inferred from questions, `verified` enters `Verify` with the 24-hour window, and backfill obeys `captureAssistant`.
 - Generic runtime exceptions (`Error:`, `ValueError`, `ECONNREFUSED`, …) are recognized, while `node_modules` stack frames no longer count as project defects.
+- Archiving a merged master now archives its merged duplicates too, so no visible duplicate points at a hidden master.
+- Archived records no longer absorb same-signature tool failures; a recurrence creates a new record.
+- The multi-instance merge keeps the archived flag, so a concurrent edit cannot bring an archived record back onto the board.
 
 #### Verification
 
-- `npm test`: 224 tests passed.
+- `npm test`: 247 tests passed.
 
 ## 0.2.2 - 2026-11-27
 
