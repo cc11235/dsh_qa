@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   analyzeUserText,
   classifyUserMessage,
+  isQaRequest,
   isUserConfirmation,
   severityOfUserText,
 } from '../lib/user-report.js';
@@ -174,5 +175,14 @@ test('analyzeUserText handles empty and whitespace-only input', () => {
     const result = analyzeUserText(input);
     assert.deepEqual(result.bugs, []);
     assert.equal(result.confirmation, false);
+  }
+});
+
+test('isQaRequest separates QA asks from ordinary testing mentions', () => {
+  for (const text of ['帮我做一轮全面测试', '跑一遍测试', '做QA', '回归测试一下', 'run the tests']) {
+    assert.equal(isQaRequest(text), true, text);
+  }
+  for (const text of ['测试失败了，登录页报错', '要不要做一轮测试？', '这个功能需要测试吗', '测试用例写好了']) {
+    assert.equal(isQaRequest(text), false, text);
   }
 });

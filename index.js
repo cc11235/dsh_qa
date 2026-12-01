@@ -43,7 +43,7 @@ const ANNOUNCEMENT = `【QA 缺陷追踪 · 请主动维护状态】
 4. 一轮修了多条 → qa_capture({found:[...], fixed:[...]})。
 5. 查询 / 查重 → qa_list_bugs({status?, severity?, query?})。
 这些工具都支持 id / title / query / latest，不需要先查编号。只记录项目缺陷，不记录工具调用失败、环境问题、需求变更。
-插件仍会自动捕获工具失败和用户反馈作为兜底，但状态流转请用上述工具完成。`;
+插件默认只记录功能缺陷和用户反馈：构建、测试、运行失败仅在用户要求做 QA 或全面测试的会话中自动登记，日常开发过程中的失败不进入看板。状态流转请用上述工具完成。`;
 
 function defaultDataDir() {
   return path.join(os.homedir(), '.dsh', 'qa-guardian');
@@ -285,7 +285,7 @@ export async function apply(ctx, rawConfig = {}) {
   }
 
   const stateSnapshot = () => {
-    const bugs = store.list();
+    const bugs = store.list({ includeArchived: true });
     const known = new Map();
     for (const project of store.projects()) known.set(project.path, project);
     for (const session of capture.summary()) {
@@ -313,6 +313,7 @@ export async function apply(ctx, rawConfig = {}) {
       projects,
       activity: store.activity(null, 160),
       sessions: capture.summary(),
+      settings: store.settings(),
       updatedAt: new Date().toISOString(),
     };
   };
@@ -591,6 +592,23 @@ export async function apply(ctx, rawConfig = {}) {
           });
           return writeJson(res, 200, { ok: true, deleted: result.removed.length, backup, scope });
         }
+        if (action === 'archive' || action === 'unarchive') {
+          const ids = Array.isArray(body.ids)
+            ? [...new Set(body.ids.filter(id => typeof id === 'string' && id))].slice(0, 500)
+            : [];
+          if (ids.length === 0) return writeJson(res, 400, { ok: false, error: '未选择缺陷' });
+          const result = action === 'archive'
+            ? store.archiveMany(ids, { actor: 'human' })
+            : store.unarchiveMany(ids, { actor: 'human' });
+          return writeJson(res, 200, { ok: true, ...result });
+        }
+        if (action === 'settings') {
+          const patch = body.patch && typeof body.patch === 'object' && !Array.isArray(body.patch)
+            ? body.patch
+            : {};
+          const settings = store.updateSettings(patch);
+          return writeJson(res, 200, { ok: true, settings });
+        }
         return writeJson(res, 400, { ok: false, error: `未知操作：${action || '(empty)'}` });
       } catch (error) {
         return writeJson(res, 400, { ok: false, error: error && error.message ? error.message : String(error) });
@@ -781,11 +799,14 @@ export async function apply(ctx, rawConfig = {}) {
           else if (result.mode === 'closed') line = `${target.id} 已关闭`;
           else line = `${target.id} → 待验证（24 小时无反对后自动关闭）`;
         } else {
-          store.update(target.id, { status: 'verify' }, {
-            actor: 'agent',
+          const result = store.markFixedByEvidence(target.id, {
+            level: 'claim',
             note: cleanTitle(item.note, 'Agent 标记已修复'),
+            actor: 'agent',
           });
-          line = `${target.id} → 待验证`;
+          line = result && result.changed
+            ? `${target.id} → 待验证${result.at ? `（${store.windowHours('claim')} 小时无反对后自动关闭）` : '（需人工确认）'}`
+            : `${target.id} → 待验证`;
         }
         if (typeof item.commit === 'string' && item.commit.trim()) {
           store.addEvidence(target, {
@@ -1009,11 +1030,14 @@ export async function apply(ctx, rawConfig = {}) {
           message = `${target.id} → 待验证，24 小时无反对后自动关闭`;
         }
       } else {
-        store.update(target.id, { status: 'verify' }, {
-          actor: 'agent',
+        const result = store.markFixedByEvidence(target.id, {
+          level: 'claim',
           note: cleanTitle(input.note, 'Agent 标记已修复'),
+          actor: 'agent',
         });
-        message = `${target.id} → 待验证`;
+        message = result && result.changed
+          ? `${target.id} → 待验证${result.at ? `（${store.windowHours('claim')} 小时无反对后自动关闭）` : '（需人工确认）'}`
+          : `${target.id} → 待验证`;
       }
       if (typeof input.commit === 'string' && input.commit.trim()) {
         store.addEvidence(target, {
@@ -1132,6 +1156,10 @@ export async function apply(ctx, rawConfig = {}) {
     const closeTimer = setInterval(() => {
       const closed = store.sweepAutoClose();
       if (closed > 0) log(`auto-closed ${closed} verified defects after the quiet window`);
+      const stale = store.revertStaleProgress();
+      if (stale.moved > 0) log(`moved ${stale.moved} stale defects to verification`);
+      const archived = store.autoArchive();
+      if (archived.archived.length > 0) log(`auto-archived ${archived.archived.length} quiet defects`);
     }, 5 * 60 * 1000);
     if (typeof closeTimer.unref === 'function') closeTimer.unref();
     // Recover defects reported before this install; stamped so it runs once per file.

@@ -64,6 +64,68 @@ window.__ModuleLoader__.load({
       low: { label: '低', tone: 'neutral' },
     };
     const SOURCE = { auto: 'DSH 自动', user: '用户提出', agent: 'Agent 上报', manual: '人工记录' };
+    const SETTINGS_DEFAULTS = {
+      captureToolFailures: false,
+      qaModeHours: 2,
+      autoArchive: true,
+      archiveAfterDays: 30,
+      autoVerify: true,
+      weakAutoClose: true,
+      staleProgressHours: 2,
+      verifyWarnAt: 20,
+      windows: { rerun: 24, git: 24, check: 48, claim: 72, timeout: 72 },
+    };
+    const EVIDENCE_WINDOWS = [
+      ['rerun', '重跑通过'],
+      ['git', 'Git 提交'],
+      ['check', '检查通过'],
+      ['claim', '模型声明'],
+      ['timeout', '超时未验证'],
+    ];
+    const EVIDENCE_LEVEL = {
+      rerun: { label: '复跑通过', tone: 'success' },
+      git: { label: '提交关联', tone: 'business' },
+      check: { label: '检查通过', tone: 'success' },
+      claim: { label: '模型声明', tone: 'warning' },
+      timeout: { label: '超时未验证', tone: 'warning' },
+      manual: { label: '人工确认', tone: 'neutral' },
+    };
+
+    function normalizeSettings(raw) {
+      const source = raw && typeof raw === 'object' ? raw : {};
+      const windows = source.windows && typeof source.windows === 'object' ? source.windows : {};
+      const clamp = (value, fallback, min, max) => {
+        const number = Number(value);
+        if (!Number.isFinite(number)) return fallback;
+        return Math.max(min, Math.min(max, Math.round(number)));
+      };
+      const nextWindows = {};
+      for (const [key] of EVIDENCE_WINDOWS) {
+        nextWindows[key] = clamp(windows[key], SETTINGS_DEFAULTS.windows[key], 1, 168);
+      }
+      return {
+        captureToolFailures: typeof source.captureToolFailures === 'boolean'
+          ? source.captureToolFailures
+          : SETTINGS_DEFAULTS.captureToolFailures,
+        qaModeHours: clamp(source.qaModeHours, SETTINGS_DEFAULTS.qaModeHours, 1, 24),
+        autoArchive: typeof source.autoArchive === 'boolean' ? source.autoArchive : SETTINGS_DEFAULTS.autoArchive,
+        archiveAfterDays: clamp(source.archiveAfterDays, SETTINGS_DEFAULTS.archiveAfterDays, 1, 3650),
+        autoVerify: typeof source.autoVerify === 'boolean' ? source.autoVerify : SETTINGS_DEFAULTS.autoVerify,
+        weakAutoClose: typeof source.weakAutoClose === 'boolean' ? source.weakAutoClose : SETTINGS_DEFAULTS.weakAutoClose,
+        staleProgressHours: clamp(source.staleProgressHours, SETTINGS_DEFAULTS.staleProgressHours, 1, 720),
+        verifyWarnAt: clamp(source.verifyWarnAt, SETTINGS_DEFAULTS.verifyWarnAt, 1, 200),
+        windows: nextWindows,
+      };
+    }
+
+    function closeInLabel(iso) {
+      const at = Date.parse(iso || '');
+      if (Number.isNaN(at)) return '';
+      const diff = at - Date.now();
+      if (diff <= 0) return '即将关闭';
+      return `${Math.max(1, Math.floor(diff / 3600000))}h 后关闭`;
+    }
+
     const EVIDENCE_KIND = {
       'tool-error': '工具失败',
       'assistant-text': '对话提取',
@@ -246,6 +308,12 @@ window.__ModuleLoader__.load({
       bot: ['M4.2 5.8h7.6v5.4H4.2z', 'M8 2.6v3.2', 'M2.8 7v3M13.2 7v3', 'M6.4 8.2v.1M9.6 8.2v.1', 'M6.4 9.9h3.2'],
       inbox: ['M2.4 9.2h3l1 1.8h3.2l1-1.8h3', 'M2.4 9.2 4 3.4h8l1.6 5.8v3.4H2.4V9.2Z'],
       chevron: ['m6 3.5 4.5 4.5L6 12.5'],
+      settings: [
+        'M8 2.1a5.9 5.9 0 1 0 0 11.8 5.9 5.9 0 0 0 0-11.8Z',
+        'M8 5.9a2.1 2.1 0 1 0 0 4.2 2.1 2.1 0 0 0 0-4.2Z',
+        'M8 1.2v2.2M8 12.6v2.2M1.2 8h2.2M12.6 8h2.2',
+        'M4.3 4.3 3.1 3.1M11.7 11.7l1.2 1.2M11.7 4.3l1.2-1.2M4.3 11.7l-1.2 1.2',
+      ],
     };
 
     function icon(name, size = 16) {
@@ -277,6 +345,10 @@ window.__ModuleLoader__.load({
     function SourceTag({ source }) {
       const label = SOURCE[source] || '人工记录';
       return h('span', { className: `qag-chip qag-chip--src-${SOURCE_TONE[source] || 'manual'}` }, label);
+    }
+
+    function ArchivedTag() {
+      return h('span', { className: 'qag-chip qag-chip--archived', title: '该缺陷已归档' }, '已归档');
     }
 
     function isBotFix(bug) {
@@ -346,31 +418,51 @@ window.__ModuleLoader__.load({
       ]);
     }
 
-    function BulkBar({ count, hiddenCount, busy, onVerify, onSolve, onIgnore, onDelete, deletable, onClear }) {
+    function BulkBar({
+      count, hiddenCount, busy, archived, onVerify, onSolve, onIgnore, onArchive, onRestore,
+      onDelete, deletable, canArchive, canRestore, onClear,
+    }) {
       return h('div', { className: 'qag-bulkbar' }, [
         h('span', { key: 'count', className: 'qag-bulkbar__count' }, `已选 ${count} 条${hiddenCount > 0 ? `（${hiddenCount} 条不在当前筛选）` : ''}`),
         h('span', { key: 'spacer', className: 'qag-bulkbar__spacer' }),
-        h('button', {
-          key: 'verify',
-          type: 'button',
-          className: 'qag-btn qag-btn--ghost qag-btn--sm',
-          disabled: busy,
-          onClick: onVerify,
-        }, '标记待验证'),
-        h('button', {
+        archived
+          ? h('button', {
+            key: 'restore',
+            type: 'button',
+            className: 'qag-btn qag-btn--primary qag-btn--sm',
+            disabled: busy || !canRestore,
+            title: canRestore ? '把选中的归档记录恢复到看板' : '选中的记录里有未归档项',
+            onClick: onRestore,
+          }, [icon('refresh', 13), h('span', { key: 'l' }, '恢复')])
+          : h('button', {
+            key: 'verify',
+            type: 'button',
+            className: 'qag-btn qag-btn--ghost qag-btn--sm',
+            disabled: busy,
+            onClick: onVerify,
+          }, '标记待验证'),
+        archived ? null : h('button', {
           key: 'closed',
           type: 'button',
           className: 'qag-btn qag-btn--primary qag-btn--sm',
           disabled: busy,
           onClick: onSolve,
         }, [icon('check', 13), h('span', { key: 'l' }, '一键解决')]),
-        h('button', {
+        archived ? null : h('button', {
           key: 'ignored',
           type: 'button',
           className: 'qag-btn qag-btn--danger-ghost qag-btn--sm',
           disabled: busy,
           onClick: onIgnore,
         }, '一键忽略'),
+        archived || !onArchive ? null : h('button', {
+          key: 'archive',
+          type: 'button',
+          className: 'qag-btn qag-btn--ghost qag-btn--sm',
+          disabled: busy || !canArchive,
+          title: canArchive ? '把选中的缺陷收进归档' : '选中的记录里有已归档项',
+          onClick: onArchive,
+        }, [icon('inbox', 13), h('span', { key: 'l' }, '归档')]),
         h('button', {
           key: 'delete',
           type: 'button',
@@ -385,6 +477,18 @@ window.__ModuleLoader__.load({
           className: 'qag-linkbtn',
           onClick: onClear,
         }, '取消选择'),
+      ]);
+    }
+
+    function EvidenceBadge({ bug }) {
+      if (!bug || bug.status !== 'verify') return null;
+      const meta = EVIDENCE_LEVEL[bug.evidenceLevel];
+      const closing = bug.autoCloseAt ? closeInLabel(bug.autoCloseAt) : '';
+      if (!meta && !bug.awaitingEvidence && !closing) return null;
+      return h('div', { className: 'qag-card__evidence' }, [
+        meta ? h('span', { key: 'l', className: `qag-chip qag-chip--evidence qag-tone-${meta.tone}` }, meta.label) : null,
+        bug.awaitingEvidence ? h('span', { key: 'a', className: 'qag-chip qag-chip--evidence qag-chip--awaiting' }, '未确认完成') : null,
+        closing ? h('span', { key: 'c', className: 'qag-card__autoclose' }, closing) : null,
       ]);
     }
 
@@ -427,12 +531,16 @@ window.__ModuleLoader__.load({
           h(ModuleTag, { key: 'module', module: bug.module }),
           h(AssigneeTag, { key: 'assignee', assignee: bug.assignee }),
         ]),
+        h(EvidenceBadge, { key: 'evidence', bug }),
         h('div', { key: 'meta', className: 'qag-card__meta' }, [
           h('span', { key: 'p', className: 'qag-card__project', title: bug.workspace || '' }, bug.workspaceName || '未归类'),
           h('span', { key: 'dot', className: 'qag-dot' }),
           h('span', { key: 't' }, timeAgo(bug.updatedAt)),
         ]),
-        h('div', { key: 'id', className: 'qag-card__id' }, bug.id),
+        h('div', { key: 'id', className: 'qag-card__id' }, [
+          h('span', { key: 'v' }, bug.id),
+          bug.archivedAt ? h(ArchivedTag, { key: 'archived' }) : null,
+        ]),
       ]);
     }
 
@@ -476,6 +584,9 @@ window.__ModuleLoader__.load({
         h('div', { key: 'board', className: 'qag-board' }, BOARD_COLUMNS.map(column => {
           const meta = STATUS[column];
           const items = bugs.filter(bug => bug.status === column);
+          const columnSelected = items.filter(bug => selectedIds.has(bug.id)).length;
+          const columnAllSelected = items.length > 0 && columnSelected === items.length;
+          const autoClosing = column === 'verify' ? items.filter(bug => bug.autoCloseAt).length : 0;
           return h('section', {
             key: column,
             className: `qag-column${over === column ? ' is-over' : ''}`,
@@ -494,10 +605,35 @@ window.__ModuleLoader__.load({
               if (id) onDropStatus(id, column);
             },
           }, [
-            h('header', { key: 'h', className: 'qag-column__head' }, [
+            h('header', {
+              key: 'h',
+              className: 'qag-column__head',
+              'aria-label': `${meta.label} ${items.length} 条`,
+            }, [
               h('span', { key: 't', className: `qag-column__title qag-tone-${meta.tone}` }, meta.label),
-              h('span', { key: 'c', className: 'qag-column__count' }, String(items.length)),
+              h('label', {
+                key: 'check',
+                className: 'qag-column__check',
+                title: columnAllSelected ? `取消本列 ${items.length} 条` : `全选本列 ${items.length} 条`,
+              }, [
+                h('input', {
+                  key: 'input',
+                  type: 'checkbox',
+                  className: 'qag-check',
+                  checked: columnAllSelected,
+                  disabled: items.length === 0,
+                  ref: node => {
+                    if (node) node.indeterminate = columnSelected > 0 && !columnAllSelected;
+                  },
+                  onChange: () => onToggleAll(items),
+                  'aria-label': `全选本列 ${meta.label}（${items.length} 条）`,
+                }),
+              ]),
+              h('span', { key: 'c', className: 'qag-column__count', title: `共 ${items.length} 条` }, String(items.length)),
             ]),
+            autoClosing > 0
+              ? h('div', { key: 'auto', className: 'qag-column__auto' }, `${autoClosing} 条将在窗口内自动关闭`)
+              : null,
             h('div', { key: 'body', className: 'qag-column__body' }, items.length === 0
               ? h('div', { className: 'qag-column__empty' }, '暂无缺陷')
               : items.map(bug => h(Card, {
@@ -557,7 +693,10 @@ window.__ModuleLoader__.load({
             onChange: () => onToggle(bug.id),
             'aria-label': `选择 ${bug.id}`,
           })),
-          h('td', { key: 'id', className: 'qag-mono' }, bug.id),
+          h('td', { key: 'id', className: 'qag-col-id' }, h('span', { key: 'wrap', className: 'qag-id-cell' }, [
+            h('span', { key: 'v', className: 'qag-mono' }, bug.id),
+            bug.archivedAt ? h(ArchivedTag, { key: 'archived' }) : null,
+          ])),
           h('td', { key: 'title' }, h('div', { className: 'qag-table__title' }, bug.title)),
           h('td', { key: 'sev', className: 'qag-col-sev' }, h(SeverityPill, { severity: bug.severity })),
           h('td', { key: 'priority', className: 'qag-col-priority' }, bug.priority && bug.priority !== 'normal' ? h(PriorityTag, { priority: bug.priority }) : h('span', { className: 'qag-muted' }, '—')),
@@ -849,7 +988,9 @@ window.__ModuleLoader__.load({
                   onChange: event => setDraft({ ...draft, title: event.target.value }),
                   'aria-label': '缺陷标题',
                 })
-                : h('h2', { key: 'title', className: 'qag-drawer__title' }, bug.title),
+                : h('h2', { key: 'title', className: 'qag-drawer__title' }, bug.archivedAt
+                  ? [bug.title, h(ArchivedTag, { key: 'archived' })]
+                  : bug.title),
             ]),
             h('div', { key: 'actions', className: 'qag-drawer__actions' }, [
               editing
@@ -1457,6 +1598,243 @@ window.__ModuleLoader__.load({
       ]);
     }
 
+    function settingsToForm(settings) {
+      const next = normalizeSettings(settings);
+      return {
+        captureToolFailures: next.captureToolFailures,
+        qaModeHours: String(next.qaModeHours),
+        autoArchive: next.autoArchive,
+        archiveAfterDays: String(next.archiveAfterDays),
+        autoVerify: next.autoVerify,
+        weakAutoClose: next.weakAutoClose,
+        staleProgressHours: String(next.staleProgressHours),
+        verifyWarnAt: String(next.verifyWarnAt),
+        windows: Object.fromEntries(EVIDENCE_WINDOWS.map(([key]) => [key, String(next.windows[key])])),
+      };
+    }
+
+    function settingsPatchFromForm(form) {
+      const clamp = (raw, fallback, min, max) => {
+        const value = Number.parseInt(raw, 10);
+        return Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+      };
+      return {
+        captureToolFailures: form.captureToolFailures === true,
+        qaModeHours: clamp(form.qaModeHours, SETTINGS_DEFAULTS.qaModeHours, 1, 24),
+        autoArchive: form.autoArchive === true,
+        archiveAfterDays: clamp(form.archiveAfterDays, SETTINGS_DEFAULTS.archiveAfterDays, 1, 3650),
+        autoVerify: form.autoVerify === true,
+        weakAutoClose: form.weakAutoClose === true,
+        staleProgressHours: clamp(form.staleProgressHours, SETTINGS_DEFAULTS.staleProgressHours, 1, 720),
+        verifyWarnAt: clamp(form.verifyWarnAt, SETTINGS_DEFAULTS.verifyWarnAt, 1, 200),
+        windows: Object.fromEntries(EVIDENCE_WINDOWS.map(([key]) => [
+          key,
+          clamp(form.windows[key], SETTINGS_DEFAULTS.windows[key], 1, 168),
+        ])),
+      };
+    }
+
+    function SettingsSection({ settings, onSaved }) {
+      const [form, setForm] = useState(() => settingsToForm(settings || SETTINGS_DEFAULTS));
+      const [busy, setBusy] = useState(false);
+      const [message, setMessage] = useState({ kind: '', text: '' });
+      const mounted = useRef(true);
+
+      useEffect(() => {
+        mounted.current = true;
+        return () => {
+          mounted.current = false;
+        };
+      }, []);
+
+      const submit = async (patch, okText) => {
+        setBusy(true);
+        setMessage({ kind: '', text: '' });
+        try {
+          const result = await sendAction({ action: 'settings', patch });
+          if (!mounted.current) return;
+          setForm(settingsToForm(result && result.settings));
+          setMessage({ kind: 'ok', text: okText });
+          if (onSaved) onSaved();
+        } catch (saveError) {
+          if (!mounted.current) return;
+          setMessage({ kind: 'error', text: saveError.message || '保存失败' });
+        } finally {
+          if (mounted.current) setBusy(false);
+        }
+      };
+
+      const save = () => submit(settingsPatchFromForm(form), '设置已保存');
+      const restoreDefaults = () => {
+        setForm(settingsToForm(SETTINGS_DEFAULTS));
+        void submit(SETTINGS_DEFAULTS, '已恢复默认设置');
+      };
+
+      const numberInput = (value, onChange, min, max, label) => h('input', {
+        type: 'number',
+        className: 'qag-input qag-set__num',
+        value,
+        min,
+        max,
+        step: 1,
+        inputMode: 'numeric',
+        disabled: busy,
+        'aria-label': label,
+        onChange: event => onChange(event.target.value),
+      });
+
+      const numberControl = (value, onChange, min, max, label, unit) => h('span', { className: 'qag-set__number' }, [
+        numberInput(value, onChange, min, max, label),
+        h('span', { key: 'unit', className: 'qag-set__unit' }, unit),
+      ]);
+
+      const toggleControl = (key, value) => h('label', { className: 'qag-inline-field qag-set__switch' }, [
+        h('input', {
+          type: 'checkbox',
+          className: 'qag-check',
+          checked: value,
+          disabled: busy,
+          onChange: event => setForm(previous => ({ ...previous, [key]: event.target.checked })),
+        }),
+        h('span', { key: 'v', className: value ? 'qag-set__on' : 'qag-muted' }, value ? '已开启' : '已关闭'),
+      ]);
+
+      const row = (key, name, hint, control) => h('div', { key, className: 'qag-set__row' }, [
+        h('div', { key: 'label', className: 'qag-set__label' }, [
+          h('span', { key: 'n', className: 'qag-set__name' }, name),
+          hint ? h('span', { key: 'h', className: 'qag-set__hint' }, hint) : null,
+        ]),
+        h('div', { key: 'control', className: 'qag-set__control' }, control),
+      ]);
+
+      return h('div', { className: 'qag-set qag-set--dialog' }, [
+        h('div', { key: 'capture', className: 'qag-set__card' }, [
+          h('div', { key: 'group', className: 'qag-set__group-title' }, '捕获'),
+          row('captureToolFailures', '捕获开发过程中的命令失败', '关闭时，构建/测试/运行失败只会在你要求做 QA 或全面测试的会话中登记为缺陷；默认关闭。', toggleControl('captureToolFailures', form.captureToolFailures)),
+          row('qaModeHours', 'QA 模式持续（小时）', '用户要求做一轮 QA/全面测试后，这段时间内的失败按缺陷登记。', numberControl(
+            form.qaModeHours,
+            value => setForm(previous => ({ ...previous, qaModeHours: value })),
+            1,
+            24,
+            'QA 模式持续小时',
+            '小时',
+          )),
+        ]),
+        h('div', { key: 'archive', className: 'qag-set__card' }, [
+          h('div', { key: 'group', className: 'qag-set__group-title' }, '归档'),
+          row('autoArchive', '自动归档', '已关闭/已忽略超过指定天数后自动收进归档，不删除记录。', toggleControl('autoArchive', form.autoArchive)),
+          row('archiveAfterDays', '归档天数', '超过该天数后自动归档；默认 30 天。', numberControl(
+            form.archiveAfterDays,
+            value => setForm(previous => ({ ...previous, archiveAfterDays: value })),
+            1,
+            3650,
+            '归档天数',
+            '天',
+          )),
+        ]),
+        h('div', { key: 'auto', className: 'qag-set__card' }, [
+          h('div', { key: 'group', className: 'qag-set__group-title' }, '自动推进'),
+          row('autoVerify', '按证据自动推进', '命中观察窗口内的修复证据时，自动把缺陷推进到「待验证」。', toggleControl('autoVerify', form.autoVerify)),
+          row('weakAutoClose', '弱证据到期自动关闭', '模型声明、超时未验证等弱证据在观察窗口结束后自动关闭；关闭后需要人工确认。', toggleControl('weakAutoClose', form.weakAutoClose)),
+          row('stale', '停滞转待验证', '缺陷在「修复中」超过该小时数且没有新证据时，转入待验证。', numberControl(
+            form.staleProgressHours,
+            value => setForm(previous => ({ ...previous, staleProgressHours: value })),
+            1,
+            720,
+            '停滞转待验证小时',
+            '小时',
+          )),
+          row('warn', '待验证预警条数', '待验证队列超过该条数时，在看板顶部提醒。', numberControl(
+            form.verifyWarnAt,
+            value => setForm(previous => ({ ...previous, verifyWarnAt: value })),
+            1,
+            200,
+            '待验证预警条数',
+            '条',
+          )),
+        ]),
+        h('div', { key: 'windows', className: 'qag-set__card' }, [
+          h('div', { key: 'group', className: 'qag-set__group-title' }, '观察窗口（小时）'),
+          h('p', { key: 'hint', className: 'qag-set__hint qag-set__hint--block' }, '每个证据等级各自的观察窗口；到期仍无人工反对时按策略自动关闭。'),
+          h('div', { key: 'grid', className: 'qag-set__grid' }, EVIDENCE_WINDOWS.map(([key, label]) => h('div', { key, className: 'qag-set__item' }, [
+            h('span', { key: 'n', className: 'qag-set__name' }, label),
+            numberControl(
+              form.windows[key],
+              value => setForm(previous => ({
+                ...previous,
+                windows: { ...previous.windows, [key]: value },
+              })),
+              1,
+              168,
+              `${label}观察窗口（小时）`,
+              '小时',
+            ),
+          ]))),
+        ]),
+        h('p', { key: 'note', className: 'qag-set__note' }, [
+          h('span', { key: 'i', className: 'qag-banner__icon' }, icon('alert', 14)),
+          h('span', { key: 't' }, '致命缺陷不会自动关闭，必须人工确认。'),
+        ]),
+        h('div', { key: 'foot', className: 'qag-set__foot' }, [
+          h('button', {
+            key: 'save',
+            type: 'button',
+            className: 'qag-btn qag-btn--primary',
+            disabled: busy,
+            onClick: save,
+          }, busy ? '保存中…' : '保存'),
+          h('button', {
+            key: 'reset',
+            type: 'button',
+            className: 'qag-btn qag-btn--ghost',
+            disabled: busy,
+            onClick: restoreDefaults,
+          }, '恢复默认'),
+          message.text ? h('span', {
+            key: 'msg',
+            className: `qag-set__msg${message.kind === 'error' ? ' is-error' : ''}`,
+            role: message.kind === 'error' ? 'alert' : 'status',
+          }, message.text) : null,
+        ]),
+      ]);
+    }
+
+    function SettingsDialog({ settings, onClose, onSaved }) {
+      const closeRef = useRef(onClose);
+      useEffect(() => {
+        closeRef.current = onClose;
+      });
+      useEffect(() => {
+        const onKey = event => {
+          if (event.key === 'Escape') closeRef.current();
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+      }, []);
+      return h(React.Fragment, null, [
+        h('div', { key: 'scrim', className: 'qag-scrim', onClick: onClose }),
+        h('div', {
+          key: 'dialog',
+          className: 'qag-modal qag-settings-modal',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-labelledby': 'qag-settings-title',
+        }, [
+          h('header', { key: 'head', className: 'qag-modal__head' }, [
+            h('div', { key: 'title-wrap' }, [
+              h('h2', { key: 'title', id: 'qag-settings-title', className: 'qag-modal__title' }, '缺陷追踪设置'),
+              h('div', { key: 'sub', className: 'qag-help__sub' }, '控制缺陷捕获策略、按证据自动推进，以及进入待验证后的观察窗口。'),
+            ]),
+            h('button', { key: 'close', type: 'button', className: 'qag-icon-btn', 'aria-label': '关闭设置', onClick: onClose }, icon('close', 15)),
+          ]),
+          h('div', { key: 'body', className: 'qag-modal__body qag-settings__body' }, h(SettingsSection, {
+            settings,
+            onSaved,
+          })),
+        ]),
+      ]);
+    }
+
     function AddDialog({ projects, defaultWorkspace, onClose, onCreate, busy }) {
       const [form, setForm] = useState({
         title: '',
@@ -1625,6 +2003,7 @@ window.__ModuleLoader__.load({
       const [selectedId, setSelectedId] = useState('');
       const [adding, setAdding] = useState(false);
       const [helpOpen, setHelpOpen] = useState(false);
+      const [settingsOpen, setSettingsOpen] = useState(false);
       const [rulesOpen, setRulesOpen] = useState(false);
       const [cleanupOpen, setCleanupOpen] = useState(false);
       const [deletePending, setDeletePending] = useState(null);
@@ -1723,6 +2102,7 @@ window.__ModuleLoader__.load({
 
       const bugs = useMemo(() => (snapshot && Array.isArray(snapshot.bugs) ? snapshot.bugs : []), [snapshot]);
       const muteRules = useMemo(() => (snapshot && Array.isArray(snapshot.muteRules) ? snapshot.muteRules : []), [snapshot]);
+      const settings = useMemo(() => normalizeSettings(snapshot && snapshot.settings), [snapshot]);
       useEffect(() => {
         setSelectedIds(previous => {
           if (previous.size === 0) return previous;
@@ -1736,24 +2116,30 @@ window.__ModuleLoader__.load({
         return [];
       }, [snapshot]);
 
-      const scoped = useMemo(() => bugs.filter(bug => project === 'all' || bug.workspace === project), [bugs, project]);
+      const activeBugs = useMemo(() => bugs.filter(bug => !bug.archivedAt), [bugs]);
+      const scoped = useMemo(() => activeBugs.filter(bug => project === 'all' || bug.workspace === project), [activeBugs, project]);
+      const archivedScoped = useMemo(() => bugs.filter(bug => bug.archivedAt && (project === 'all' || bug.workspace === project)), [bugs, project]);
+      const archivedView = status === 'archived';
       const moduleOptions = useMemo(() => [...new Set(scoped.map(bug => bug.module).filter(Boolean))].sort(), [scoped]);
       const assigneeOptions = useMemo(() => [...new Set(scoped.map(bug => bug.assignee).filter(Boolean))].sort(), [scoped]);
       const filtered = useMemo(() => {
         const needle = query.trim().toLowerCase();
-        return scoped.filter(bug => {
+        const base = archivedView ? archivedScoped : scoped;
+        return base.filter(bug => {
           if (severity !== 'all' && bug.severity !== severity) return false;
           if (sourceFilter !== 'all' && bug.source !== sourceFilter) return false;
           if (moduleFilter !== 'all' && (bug.module || '') !== moduleFilter) return false;
           if (priorityFilter !== 'all' && (bug.priority || 'normal') !== priorityFilter) return false;
           if (assigneeFilter !== 'all' && (bug.assignee || '') !== assigneeFilter) return false;
-          if (status === 'active' && !['new', 'open', 'progress'].includes(bug.status)) return false;
-          if (status === 'unfixed' && !['new', 'open'].includes(bug.status)) return false;
-          if (status !== 'all' && status !== 'active' && status !== 'unfixed' && bug.status !== status) return false;
+          if (!archivedView) {
+            if (status === 'active' && !['new', 'open', 'progress'].includes(bug.status)) return false;
+            if (status === 'unfixed' && !['new', 'open'].includes(bug.status)) return false;
+            if (status !== 'all' && status !== 'active' && status !== 'unfixed' && bug.status !== status) return false;
+          }
           if (!needle) return true;
           return `${bug.id} ${bug.title} ${bug.description} ${bug.workspaceName} ${bug.sessionTitle}`.toLowerCase().includes(needle);
         });
-      }, [scoped, query, severity, sourceFilter, moduleFilter, priorityFilter, assigneeFilter, status]);
+      }, [scoped, archivedScoped, archivedView, query, severity, sourceFilter, moduleFilter, priorityFilter, assigneeFilter, status]);
 
       const persistViews = next => {
         setSavedViews(next);
@@ -1815,7 +2201,7 @@ window.__ModuleLoader__.load({
         && selectedBugs.every(bug => ['ignored', 'duplicate'].includes(bug.status));
       const cleanupCounts = useMemo(() => {
         const cutoff = Date.now() - 30 * 86400000;
-        const scopedBugs = project === 'all' ? bugs : bugs.filter(bug => bug.workspace === project);
+        const scopedBugs = bugs.filter(bug => !bug.archivedAt && (project === 'all' || bug.workspace === project));
         return {
           ignored: scopedBugs.filter(bug => bug.status === 'ignored' && Date.parse(bug.updatedAt) < cutoff).length,
           duplicate: scopedBugs.filter(bug => bug.status === 'duplicate').length,
@@ -1865,6 +2251,28 @@ window.__ModuleLoader__.load({
         if (ok) {
           setSelectedIds(new Set());
           setToast(`已批量更新 ${ids.length} 条为「${label}」`);
+        }
+      }, [selectedIds, mutate]);
+
+      const bulkArchive = useCallback(async () => {
+        const ids = [...selectedIds];
+        if (ids.length === 0) return;
+        const result = await mutate({ action: 'archive', ids });
+        if (result) {
+          const archived = Array.isArray(result.archived) ? result.archived.length : ids.length;
+          setSelectedIds(new Set());
+          setToast(`已归档 ${archived} 条`);
+        }
+      }, [selectedIds, mutate]);
+
+      const bulkRestore = useCallback(async () => {
+        const ids = [...selectedIds];
+        if (ids.length === 0) return;
+        const result = await mutate({ action: 'unarchive', ids });
+        if (result) {
+          const restored = Array.isArray(result.restored) ? result.restored.length : ids.length;
+          setSelectedIds(new Set());
+          setToast(`已恢复 ${restored} 条`);
         }
       }, [selectedIds, mutate]);
 
@@ -2079,6 +2487,14 @@ window.__ModuleLoader__.load({
               h('div', { key: 'title', className: 'qag-brand__title' }, PANEL_LABEL),
               h('div', { key: 'sub', className: 'qag-brand__sub' }, '编码缺陷 · 实时追踪 · 回归验证'),
             ]),
+            h('button', {
+              key: 'settings',
+              type: 'button',
+              className: 'qag-icon-btn qag-brand__settings',
+              title: '设置',
+              'aria-label': '打开设置',
+              onClick: () => setSettingsOpen(true),
+            }, icon('settings', 15)),
           ]),
           h('div', { key: 'filters', className: 'qag-filters' }, [
             h('label', { key: 'project', className: 'qag-select-wrap' }, [
@@ -2089,7 +2505,7 @@ window.__ModuleLoader__.load({
                 value: project,
                 onChange: event => setProject(event.target.value),
               }, [
-                h('option', { key: 'all', value: 'all' }, `全部项目（${bugs.length}）`),
+                h('option', { key: 'all', value: 'all' }, `全部项目（${activeBugs.length}）`),
                 ...projects.map(item => h('option', { key: item.path || 'none', value: item.path }, `${item.name}（${item.total}）`)),
               ]),
             ]),
@@ -2252,6 +2668,20 @@ window.__ModuleLoader__.load({
           h('button', { key: 'r', type: 'button', className: 'qag-btn qag-btn--ghost qag-btn--sm', onClick: () => load() }, '重试'),
         ]) : null,
 
+        stats.verify > settings.verifyWarnAt ? h('button', {
+          key: 'verify-warn',
+          type: 'button',
+          className: 'qag-banner qag-banner--warn qag-banner--action',
+          onClick: () => {
+            setStatus('verify');
+            setTab('list');
+          },
+        }, [
+          h('span', { key: 'i', className: 'qag-banner__icon' }, icon('alert', 15)),
+          h('span', { key: 'm', className: 'qag-banner__text' }, `待验证队列 ${stats.verify} 条，超过预警阈值 ${settings.verifyWarnAt}，建议确认或打回`),
+          h('span', { key: 'go', className: 'qag-banner__go' }, '查看待验证'),
+        ]) : null,
+
         h('div', { key: 'stats', className: 'qag-stats' }, [
           h(Stat, { key: 'total', label: '全部缺陷', value: stats.total, onClick: () => { setStatus('all'); setTab('list'); } }),
           h(Stat, { key: 'active', label: '待处理', value: stats.active, tone: 'danger', onClick: () => { setStatus('active'); setTab('list'); } }),
@@ -2289,7 +2719,7 @@ window.__ModuleLoader__.load({
                 onClick: () => { setStatus('all'); setSeverity('all'); setSourceFilter('all'); setModuleFilter('all'); setQuery(''); },
               }, '清除筛选')
               : null,
-            h('span', { key: 'count' }, `${filtered.length} / ${scoped.length} 条`),
+            h('span', { key: 'count' }, `${filtered.length} / ${archivedView ? archivedScoped.length : scoped.length} 条`),
             h('span', { key: 'sep', className: 'qag-dot' }),
             h('span', { key: 'updated', title: updatedAt ? fullTime(updatedAt) : '' }, `更新于 ${timeAgo(updatedAt)}`),
           ]),
@@ -2299,7 +2729,7 @@ window.__ModuleLoader__.load({
           tab === 'board'
             ? h(Board, {
               key: 'board',
-              bugs: filtered.filter(bug => ['new', 'open', 'progress', 'verify'].includes(bug.status)),
+              bugs: filtered.filter(bug => !bug.archivedAt && ['new', 'open', 'progress', 'verify'].includes(bug.status)),
               onOpen: setSelectedId,
               onDropStatus,
               onDragStart,
@@ -2309,7 +2739,7 @@ window.__ModuleLoader__.load({
               onBulk: bulkStatus,
               onClear: () => setSelectedIds(new Set()),
               busy,
-              closedCount: filtered.filter(bug => bug.status === 'closed').length,
+              closedCount: filtered.filter(bug => !bug.archivedAt && bug.status === 'closed').length,
               onShowClosed: () => {
                 setStatus('closed');
                 setTab('list');
@@ -2336,6 +2766,7 @@ window.__ModuleLoader__.load({
                     h('option', { key: 'duplicate', value: 'duplicate' }, '重复'),
                     h('option', { key: 'closed', value: 'closed' }, '已修复'),
                     h('option', { key: 'ignored', value: 'ignored' }, '已忽略'),
+                    h('option', { key: 'archived', value: 'archived' }, `已归档（${archivedScoped.length}）`),
                   ]),
                 ]),
                 h('label', { key: 'module', className: 'qag-inline-field' }, [
@@ -2358,9 +2789,14 @@ window.__ModuleLoader__.load({
               count: selectedIds.size,
               hiddenCount: hiddenSelectedCount,
               busy,
+              archived: archivedView,
+              canArchive: selectedBugs.length > 0 && selectedBugs.every(bug => !bug.archivedAt),
+              canRestore: selectedBugs.length > 0 && selectedBugs.every(bug => bug.archivedAt),
               onVerify: () => bulkStatus('verify', '待验证'),
               onSolve: () => bulkStatus('closed', '已修复'),
               onIgnore: () => bulkStatus('ignored', '已忽略'),
+              onArchive: bulkArchive,
+              onRestore: bulkRestore,
               onDelete: requestBulkDelete,
               deletable: deletableSelected,
               onClear: () => setSelectedIds(new Set()),
@@ -2417,6 +2853,13 @@ window.__ModuleLoader__.load({
           busy,
           onClose: () => setRulesOpen(false),
           onRemove: onUnmute,
+        }) : null,
+
+        settingsOpen ? h(SettingsDialog, {
+          key: 'settings',
+          settings,
+          onClose: () => setSettingsOpen(false),
+          onSaved: load,
         }) : null,
 
         cleanupOpen ? h(CleanupDialog, {
@@ -2520,6 +2963,7 @@ window.__ModuleLoader__.load({
   border: 1px solid color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563a8) 20%, transparent); }
 .qag-brand__title { font-size: 15px; font-weight: 600; letter-spacing: .01em; }
 .qag-brand__sub { font-size: 11.5px; color: var(--dsw-alias-label-tertiary, #667085); margin-top: 1px; }
+.qag-brand__settings { flex: none; }
 .qag-filters { display: flex; align-items: center; gap: 8px; flex: 1; justify-content: flex-end; flex-wrap: wrap; min-width: 0; }
 .qag-export-group { display: inline-flex; align-items: center; gap: 6px; }
 .qag-select-wrap { display: inline-flex; min-width: 0; }
@@ -2634,13 +3078,15 @@ window.__ModuleLoader__.load({
   border: 1px solid var(--dsw-alias-border-l1, #e4e7ec); padding: 8px; min-height: 160px; transition: border-color .12s, background .12s; }
 .qag-column.is-over { border-color: var(--dsw-alias-state-business-primary, #2563a8);
   background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563a8) 5%, var(--dsw-alias-bg-base, #fff)); }
-.qag-column__head { display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 8px; }
+.qag-column__head { display: flex; align-items: center; gap: 6px; padding: 4px 4px 8px; }
 .qag-column__title { font-size: 12.5px; font-weight: 600; }
+.qag-column__check { display: inline-flex; align-items: center; margin-left: auto; cursor: pointer; }
 .qag-column__count { font-size: 11px; min-width: 20px; text-align: center; padding: 1px 6px; border-radius: 999px;
   color: var(--dsw-alias-label-secondary, #475467); background: var(--dsw-alias-bg-layer-2, #eef1f5); font-variant-numeric: tabular-nums; }
 .qag-column__body { display: flex; flex-direction: column; gap: 8px; }
 .qag-column__empty { padding: 18px 8px; text-align: center; font-size: 11.5px; color: var(--dsw-alias-label-tertiary, #98a2b3);
   border: 1px dashed var(--dsw-alias-border-l2, #d5dae2); border-radius: 9px; }
+.qag-column__auto { margin: -4px 4px 8px; font-size: 10.5px; line-height: 1.5; color: var(--dsw-alias-state-warn-label, #b54708); }
 .qag-card { position: relative; padding: 10px 11px 9px; border-radius: 9px; background: var(--dsw-alias-bg-base, #fff);
   border: 1px solid var(--dsw-alias-border-l1, #e4e7ec); border-left-width: 3px; cursor: pointer;
   box-shadow: 0 1px 1px rgba(16,24,40,.03); transition: border-color .12s, box-shadow .12s, transform .12s; }
@@ -2653,6 +3099,12 @@ window.__ModuleLoader__.load({
 .qag-card__top { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; padding-right: 18px; }
 .qag-card__source { margin-left: auto; font-size: 10.5px; color: var(--dsw-alias-label-tertiary, #98a2b3); white-space: nowrap; }
 .qag-card__tags { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+.qag-card__evidence { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 6px; }
+.qag-chip--evidence { background: color-mix(in srgb, currentColor 9%, transparent);
+  border-color: color-mix(in srgb, currentColor 22%, transparent); }
+.qag-chip--awaiting { color: var(--dsw-alias-state-warn-label, #b54708); }
+.qag-card__autoclose { margin-left: auto; font-size: 10.5px; white-space: nowrap;
+  color: var(--dsw-alias-state-warn-label, #b54708); }
 .qag-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 5px;
   font-size: 10.5px; line-height: 1; font-weight: 500; white-space: nowrap; border: 1px solid transparent; }
 .qag-chip--src-user { color: var(--dsw-alias-state-business-primary, #2563a8);
@@ -2664,6 +3116,9 @@ window.__ModuleLoader__.load({
   border-color: var(--dsw-alias-border-l2, #d5dae2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .qag-chip--priority { font-weight: 600; background: color-mix(in srgb, currentColor 9%, transparent); }
 .qag-chip--assignee { color: var(--dsw-alias-label-secondary, #475467); background: var(--dsw-alias-bg-layer-2, #eef1f5); max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.qag-chip--archived { color: var(--dsw-alias-label-secondary, #475467); background: var(--dsw-alias-bg-layer-2, #eef1f5);
+  border-color: var(--dsw-alias-border-l1, #e4e7ec); font-family: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif); }
+.qag-id-cell { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .qag-chip--fix-danger { color: var(--dsw-alias-state-error-primary, #b42318);
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #b42318) 9%, transparent);
   border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #b42318) 22%, transparent); }
@@ -2686,7 +3141,7 @@ window.__ModuleLoader__.load({
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .qag-card__meta { display: flex; align-items: center; gap: 6px; margin-top: 7px; font-size: 11px; color: var(--dsw-alias-label-tertiary, #667085); min-width: 0; }
 .qag-card__project { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.qag-card__id { margin-top: 4px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10.5px;
+.qag-card__id { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10.5px;
   color: var(--dsw-alias-label-tertiary, #98a2b3); letter-spacing: .02em; }
 .qag-pill { display: inline-flex; align-items: center; height: 19px; padding: 0 7px; border-radius: 999px;
   font-size: 10.5px; font-weight: 600; white-space: nowrap; border: 1px solid transparent; }
@@ -2770,6 +3225,7 @@ window.__ModuleLoader__.load({
 .qag-drawer__headline { min-width: 0; flex: 1; }
 .qag-drawer__id { display: flex; align-items: center; gap: 7px; margin-bottom: 5px; flex-wrap: wrap; }
 .qag-drawer__title { margin: 0; font-size: 15px; line-height: 1.45; font-weight: 600; }
+.qag-drawer__title .qag-chip--archived { margin-left: 8px; vertical-align: middle; }
 .qag-drawer__title-input { margin-top: 2px; }
 .qag-drawer__actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .qag-drawer__body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 20px; }
@@ -2820,6 +3276,8 @@ window.__ModuleLoader__.load({
 .qag-modal__body { padding: 4px 16px 12px; overflow: auto; }
 .qag-help-modal { width: min(760px, calc(100% - 32px)); max-height: calc(100% - 40px); }
 .qag-rules-modal { width: min(560px, calc(100% - 32px)); }
+.qag-settings-modal { width: min(720px, calc(100% - 32px)); max-height: calc(100% - 40px); }
+.qag-settings__body { padding: 2px 16px 14px; }
 .qag-rules { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .qag-rules__item { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 12px;
   border: 1px solid var(--dsw-alias-border-l1, #e4e7ec); border-radius: 9px; background: var(--dsw-alias-bg-layer-1, #f8f9fb); }
@@ -2857,10 +3315,52 @@ window.__ModuleLoader__.load({
 .qag-toast { position: absolute; z-index: 60; left: 50%; bottom: 22px; transform: translateX(-50%);
   padding: 8px 14px; border-radius: 9px; font-size: 12.5px; color: #fff; background: rgba(23,32,48,.92);
   box-shadow: 0 8px 24px rgba(16,24,40,.2); max-width: 80%; }
+.qag-set { display: flex; flex-direction: column; gap: 14px; max-width: 760px; padding: 4px 2px 28px;
+  color: var(--dsw-alias-label-primary, #1c2333); font-size: 13px; line-height: 1.55;
+  font-family: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif); }
+.qag-set--dialog { max-width: none; padding: 0; }
+.qag-set *, .qag-set *::before, .qag-set *::after { box-sizing: border-box; }
+.qag-set__card { padding: 4px 16px; border: 1px solid var(--dsw-alias-border-l1, #e4e7ec); border-radius: 12px;
+  background: var(--dsw-alias-bg-base, #fff); }
+.qag-set__group-title { padding: 12px 0 2px; font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-secondary, #475467); }
+.qag-set__row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 11px 0;
+  border-bottom: 1px dashed var(--dsw-alias-border-l1, #e4e7ec); }
+.qag-set__row:last-child { border-bottom: 0; }
+.qag-set__label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.qag-set__name { font-size: 12.5px; font-weight: 500; }
+.qag-set__hint { max-width: 460px; font-size: 11.5px; line-height: 1.6; color: var(--dsw-alias-label-tertiary, #667085); }
+.qag-set__hint--block { margin: 2px 0 0; max-width: none; }
+.qag-set__control { flex: none; display: flex; align-items: center; gap: 6px; }
+.qag-set__switch { white-space: nowrap; }
+.qag-set__on { color: var(--dsw-alias-state-success-primary, #067647); font-weight: 500; }
+.qag-set__number { display: inline-flex; align-items: center; gap: 6px; }
+.qag-set__num { width: 86px; padding: 6px 8px; text-align: right; font-variant-numeric: tabular-nums; }
+.qag-set__unit { min-width: 2em; font-size: 11.5px; color: var(--dsw-alias-label-tertiary, #667085); }
+.qag-set__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; padding: 8px 0 14px; }
+.qag-set__item { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.qag-set__note { display: flex; align-items: center; gap: 7px; margin: 0; padding: 9px 12px; border-radius: 9px;
+  font-size: 11.5px; color: var(--dsw-alias-state-warn-label, #b54708);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #dc8a12) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, #dc8a12) 22%, transparent); }
+.qag-set__foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.qag-set__msg { font-size: 12px; color: var(--dsw-alias-state-success-primary, #067647); }
+.qag-set__msg.is-error { color: var(--dsw-alias-state-error-primary, #b42318); }
+@media (max-width: 720px) {
+  .qag-set__row { align-items: flex-start; flex-direction: column; gap: 8px; }
+  .qag-set__grid { grid-template-columns: minmax(0, 1fr); }
+}
 .qag-banner { flex: none; display: flex; align-items: center; gap: 8px; margin: 10px 20px 0; padding: 8px 12px; border-radius: 8px;
   color: var(--dsw-alias-state-error-primary, #b42318); background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #b42318) 8%, transparent);
   border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary, #b42318) 20%, transparent); font-size: 12px; }
 .qag-banner__icon { display: inline-flex; }
+.qag-banner--warn { color: var(--dsw-alias-state-warn-label, #b54708);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #dc8a12) 9%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #dc8a12) 24%, transparent); }
+.qag-banner--action { cursor: pointer; text-align: left; }
+.qag .qag-banner--action { font-size: 12px; }
+.qag-banner--action:hover { border-color: var(--dsw-alias-state-warn-primary, #dc8a12); }
+.qag-banner__text { flex: 1; min-width: 0; }
+.qag-banner__go { font-weight: 600; white-space: nowrap; }
 .qag-loading { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--dsw-alias-label-tertiary, #667085); }
 .qag-spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--dsw-alias-border-l2, #d5dae2);
   border-top-color: var(--dsw-alias-state-business-primary, #2563a8); animation: qag-spin .8s linear infinite; }

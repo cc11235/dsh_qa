@@ -99,6 +99,8 @@ test('session events update title, turn counters and clear disposed sessions', a
 
 test('captures a tool failure with evidence and dedupes repeats', async () => {
   await withCapture(async ({ store, capture }) => {
+    // Failure capture is off by default in normal development; opt in here.
+    store.updateSettings({ captureToolFailures: true });
     const session = fakeSession({ id: 's1', cwd: 'D:\\demo' });
     const tracker = capture.ensure(session);
     capture.onToolCall(tracker, toolCall('c1', 'ops_bash', { command: 'npm test' }, Date.now(), 7));
@@ -134,6 +136,7 @@ test('captures a tool failure with evidence and dedupes repeats', async () => {
 
 test('a successful rerun moves the matching defect to 待验证', async () => {
   await withCapture(async ({ store, capture }) => {
+    store.updateSettings({ captureToolFailures: true });
     const tracker = capture.ensure(fakeSession({ id: 's1', cwd: 'D:\\demo' }));
     capture.onToolCall(tracker, toolCall('c1', 'ops_bash', { command: 'npm test' }));
     capture.onToolResult(tracker, toolResult('c1', 'Tests: 1 failed, 2 passed\n[exit code: 1]', true));
@@ -143,6 +146,32 @@ test('a successful rerun moves the matching defect to 待验证', async () => {
     capture.onToolCall(tracker, toolCall('c2', 'ops_bash', { command: 'npm test' }));
     capture.onToolResult(tracker, toolResult('c2', 'Tests: 2 passed', false));
     assert.equal(store.get(bug.id).status, 'verify');
+  });
+});
+
+test('a QA request turns failure capture on, and the window expires', async () => {
+  await withCapture(async ({ store, capture }) => {
+    const session = fakeSession({ id: 's1', cwd: 'D:\\demo' });
+    const tracker = capture.ensure(session);
+
+    // Normal development: a failing test run is noise, not a defect.
+    capture.onToolCall(tracker, toolCall('c1', 'ops_bash', { command: 'npm test' }));
+    capture.onToolResult(tracker, toolResult('c1', 'Tests: 1 failed\n[exit code: 1]', true));
+    assert.equal(store.list().length, 0);
+
+    // The user asking for QA opens the window; the request itself is not a defect.
+    capture.onUserMessage(tracker, userMessage('帮我做一轮全面测试'));
+    assert.equal(store.list().length, 0);
+    capture.onToolCall(tracker, toolCall('c2', 'ops_bash', { command: 'npm test' }));
+    capture.onToolResult(tracker, toolResult('c2', 'Tests: 1 failed\n[exit code: 1]', true));
+    assert.equal(store.list().length, 1);
+    assert.equal(store.list()[0].source, 'auto');
+
+    // Once the window lapses, failures are development noise again.
+    tracker.qaModeUntil = Date.now() - 1000;
+    capture.onToolCall(tracker, toolCall('c3', 'ops_bash', { command: 'npm test' }));
+    capture.onToolResult(tracker, toolResult('c3', 'Tests: 1 failed\n[exit code: 1]', true));
+    assert.equal(store.list().length, 1);
   });
 });
 
@@ -425,4 +454,28 @@ test('a verified fix statement waits in 待验证 instead of closing immediately
     assert.ok(Date.parse(updated.autoCloseAt) > Date.now());
     assert.equal(updated.evidence.at(-1).kind, 'resolution');
   }, { captureAssistant: true });
+});
+
+test('a green project check after an edit moves the edited defect to verify', async () => {
+  await withCapture(async ({ store, capture }) => {
+    const session = fakeSession({ id: 's1', cwd: 'D:\\demo' });
+    const tracker = capture.ensure(session);
+    const bug = store.create({
+      title: '登录接口 500',
+      workspace: 'D:\\demo',
+      workspaceName: 'demo',
+      sessionId: 's1',
+      module: 'backend/app',
+      status: 'progress',
+      severity: 'major',
+    });
+    capture.onToolCall(tracker, toolCall('c1', 'edit', { file_path: 'D:\\demo\\backend\\app\\auth.ts' }));
+    capture.onToolCall(tracker, toolCall('c2', 'ops_bash', { command: 'npm test' }));
+    capture.onToolResult(tracker, toolResult('c2', 'Tests: 12 passed\n[exit code: 0]', false));
+
+    const after = store.get(bug.id);
+    assert.equal(after.status, 'verify');
+    assert.equal(after.evidenceLevel, 'check');
+    assert.ok(after.autoCloseAt);
+  });
 });

@@ -252,7 +252,9 @@ test('qa_mark_fixed moves to 待验证 by default and schedules a quiet close wh
     const pending = await tools.get('qa_mark_fixed').execute({ id, note: '改完了' }, execFor());
     assert.equal(pending.ok, true);
     assert.match(pending.message, /待验证/);
-    assert.doesNotMatch(pending.message, /自动关闭/);
+    // A model claim without independent evidence still gets the claim window,
+    // so the verify queue always drains instead of growing forever.
+    assert.match(pending.message, /72 小时无反对后自动关闭/);
 
     const verified = await tools.get('qa_mark_fixed').execute({ id, verified: true, note: '测试通过' }, execFor());
     assert.match(verified.message, /待验证/);

@@ -541,3 +541,49 @@ test('cleanup with an explicit unclassified workspace leaves other projects alon
     assert.deepEqual(state.bugs.map(bug => bug.title), ['有项目缺陷']);
   });
 });
+
+test('state exposes verification settings and the settings action patches them', async () => {
+  await withApi(async ({ routes }) => {
+    const initial = (await invokeRoute(routeOf(routes, '/state'))).res.json;
+    assert.equal(initial.settings.windows.rerun, 24);
+    assert.equal(initial.settings.verifyWarnAt, 20);
+    const patched = await invokeRoute(routeOf(routes, '/action'), {
+      method: 'POST',
+      body: jsonBody({ action: 'settings', patch: { windows: { check: 36 }, verifyWarnAt: 30 } }),
+    });
+    assert.equal(patched.res.statusCode, 200);
+    assert.equal(patched.res.json.settings.windows.check, 36);
+    const after = (await invokeRoute(routeOf(routes, '/state'))).res.json;
+    assert.equal(after.settings.verifyWarnAt, 30);
+    assert.equal(after.settings.windows.rerun, 24);
+  });
+});
+
+test('archive and unarchive move defects in and out of the archived view', async () => {
+  await withApi(async ({ routes }) => {
+    const action = routeOf(routes, '/action');
+    const bug = (await invokeRoute(action, {
+      method: 'POST',
+      body: jsonBody({ action: 'create', title: '旧缺陷' }),
+    })).res.json.bug;
+    const archived = await invokeRoute(action, {
+      method: 'POST',
+      body: jsonBody({ action: 'archive', ids: [bug.id] }),
+    });
+    assert.equal(archived.res.statusCode, 200);
+    assert.deepEqual(archived.res.json.archived, [bug.id]);
+
+    const state = (await invokeRoute(routeOf(routes, '/state'))).res.json;
+    assert.notEqual(state.bugs.find(item => item.id === bug.id).archivedAt, '');
+    assert.equal(state.stats.archived, 1);
+
+    const restored = await invokeRoute(action, {
+      method: 'POST',
+      body: jsonBody({ action: 'unarchive', ids: [bug.id] }),
+    });
+    assert.deepEqual(restored.res.json.restored, [bug.id]);
+    const after = (await invokeRoute(routeOf(routes, '/state'))).res.json;
+    assert.equal(after.bugs.find(item => item.id === bug.id).archivedAt, '');
+    assert.equal(after.stats.archived, 0);
+  });
+});
