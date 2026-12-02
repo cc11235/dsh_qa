@@ -5,6 +5,7 @@ import {
   classifyUserMessage,
   isQaRequest,
   isUserConfirmation,
+  looksLikeDocument,
   severityOfUserText,
 } from '../lib/user-report.js';
 
@@ -185,4 +186,66 @@ test('isQaRequest separates QA asks from ordinary testing mentions', () => {
   for (const text of ['测试失败了，登录页报错', '要不要做一轮测试？', '这个功能需要测试吗', '测试用例写好了']) {
     assert.equal(isQaRequest(text), false, text);
   }
+});
+
+test('a PRD-style document is not split into user defects', () => {
+  const prd = [
+    '# 货代对账小程序调研',
+    '',
+    '## 背景与场景',
+    '货代公司收到供应商月结账单后逐票核对，常见问题包括标记缺失和金额异常。',
+    '',
+    '## 业务流程',
+    '1. 下载供应商 Excel 账单。',
+    '2. 根据工作号寻找对应业务。',
+    '3. 核对拖车费、报关费、仓储费。',
+    '4. 逐票录入货代系统。',
+    '',
+    '## 需求与方案',
+    '标记缺失和金额异常；输出异常差异清单；支持批量导入。',
+    '',
+    '## 验证假设',
+    '这只是待验证的测算假设，实际还要看异常处理比例和文件质量。',
+    '',
+    '## 价值与指标',
+    '目标是每票节省 3 分钟。',
+  ].join('\n');
+  assert.equal(looksLikeDocument(prd), true);
+  const result = analyzeUserText(prd, 'D:\\demo');
+  assert.deepEqual(result.bugs, []);
+  assert.equal(result.kind, 'document');
+});
+
+test('a long bug report with an error trace is still a bug', () => {
+  const report = [
+    '# 登录接口报错',
+    '',
+    '## 复现步骤',
+    '1. 打开登录页',
+    '2. 输入账号密码',
+    '3. 点击登录',
+    '',
+    '## 日志',
+    '```',
+    'TypeError: Cannot read properties of undefined (reading id)',
+    '    at login (src/auth.ts:42:11)',
+    '```',
+    '',
+    '## 需求与场景',
+    '需要修复登录流程；这是用户反馈的高频场景。',
+  ].join('\n');
+  const result = analyzeUserText(report, 'D:\\demo');
+  assert.ok(result.bugs.length >= 1);
+});
+
+test('a document with a direct symptom still counts as a bug', () => {
+  const text = `# 保存失败\n\n## 场景与需求\n${'背景说明。'.repeat(200)}\n我点击保存后报错，页面白屏。`;
+  assert.equal(looksLikeDocument(text), true);
+  const result = analyzeUserText(text, 'D:\\demo');
+  assert.ok(result.bugs.length >= 1);
+});
+
+test('looksLikeDocument ignores ordinary short messages', () => {
+  assert.equal(looksLikeDocument('登录接口报错了'), false);
+  assert.equal(looksLikeDocument(''), false);
 });

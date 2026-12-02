@@ -381,6 +381,9 @@ test('a user report moves to 修复中 on the next DSH tool action', async () =>
   const dir = await mkdtemp(path.join(os.tmpdir(), 'qa-guardian-'));
   try {
     const store = await new BugStore({ filePath: path.join(dir, 'data.json') }).load();
+    // This test covers the deterministic rule pipeline; the shipped default is
+    // model-driven classification, exercised in capture.test.js.
+    store.updateSettings({ userReportMode: 'rules' });
     const capture = new Capture({ store, config: {}, log: () => {} });
     const session = { id: 's1', header: { cwd: 'C:\\demo' }, snapshotEvents: () => [] };
     const tracker = capture.ensure(session);

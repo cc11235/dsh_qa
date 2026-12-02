@@ -7,6 +7,9 @@ import { cleanupDir, newStore, tempDir } from './helpers.js';
 async function withCapture(fn, config = {}) {
   const dir = await tempDir('qa-capture-');
   const store = await newStore(dir);
+  // Existing capture tests describe the deterministic rule pipeline; the shipped
+  // default is 仅模型决策, covered by the dedicated mode tests below.
+  store.updateSettings({ userReportMode: 'rules' });
   const capture = new Capture({ store, config, log: () => {} });
   try {
     return await fn({ store, capture });
@@ -477,5 +480,67 @@ test('a green project check after an edit moves the edited defect to verify', as
     assert.equal(after.status, 'verify');
     assert.equal(after.evidenceLevel, 'check');
     assert.ok(after.autoCloseAt);
+  });
+});
+
+test('model mode leaves user reports to qa_from_user_report and remembers them', async () => {
+  await withCapture(async ({ store, capture }) => {
+    store.updateSettings({ userReportMode: 'model' });
+    const tracker = capture.ensure(fakeSession({ id: 's1', cwd: 'D:\\demo' }));
+    capture.onUserMessage(tracker, userMessage('登录接口报错了，输入账号后没反应'));
+    assert.equal(store.list().length, 0);
+    const summary = capture.unclassifiedSummary();
+    assert.equal(summary.length, 1);
+    assert.equal(summary[0].count, 1);
+    assert.equal(summary[0].workspace, 'D:\\demo');
+    capture.markClassified('s1');
+    assert.deepEqual(capture.unclassifiedSummary(), []);
+
+    // Chat and ordinary instructions are not candidates at all.
+    capture.onUserMessage(tracker, userMessage('谢谢，继续'));
+    assert.deepEqual(capture.unclassifiedSummary(), []);
+
+    // Only the latest potential defect waits for the model's judgement.
+    capture.onUserMessage(tracker, userMessage('登录接口报错了'));
+    capture.onUserMessage(tracker, userMessage('导出按钮点了没反应'));
+    const latest = capture.unclassifiedSummary();
+    assert.equal(latest[0].count, 1);
+    assert.match(latest[0].examples[0], /导出按钮/);
+  });
+});
+
+test('candidate mode only turns a short symptom into 待确认', async () => {
+  await withCapture(async ({ store, capture }) => {
+    store.updateSettings({ userReportMode: 'candidate' });
+    const tracker = capture.ensure(fakeSession({ id: 's1', cwd: 'D:\\demo' }));
+    capture.onUserMessage(tracker, userMessage('点击保存后报错'));
+    const bugs = store.list();
+    assert.equal(bugs.length, 1);
+    assert.equal(bugs[0].status, 'new');
+
+    const prd = [
+      '# 货代对账调研',
+      '## 背景与场景',
+      '1. 下载供应商账单。',
+      '2. 核对金额与费用。',
+      '3. 输出差异清单。',
+      '## 需求与方案',
+      '标记缺失和金额异常。',
+      '## 假设与指标',
+      '这是待验证的假设。',
+    ].join('\n');
+    capture.onUserMessage(tracker, userMessage(prd));
+    assert.equal(store.list().length, 1);
+  });
+});
+
+test('rules mode keeps the legacy automatic registration', async () => {
+  await withCapture(async ({ store, capture }) => {
+    store.updateSettings({ userReportMode: 'rules' });
+    const tracker = capture.ensure(fakeSession({ id: 's1', cwd: 'D:\\demo' }));
+    capture.onUserMessage(tracker, userMessage('登录接口报错了'));
+    const bugs = store.list();
+    assert.equal(bugs.length, 1);
+    assert.equal(bugs[0].status, 'open');
   });
 });

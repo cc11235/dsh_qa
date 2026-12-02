@@ -67,6 +67,7 @@ window.__ModuleLoader__.load({
     const SETTINGS_DEFAULTS = {
       captureToolFailures: false,
       qaModeHours: 2,
+      userReportMode: 'model',
       autoArchive: true,
       archiveAfterDays: 30,
       autoVerify: true,
@@ -90,6 +91,21 @@ window.__ModuleLoader__.load({
       timeout: { label: '超时未验证', tone: 'warning' },
       manual: { label: '人工确认', tone: 'neutral' },
     };
+    const USER_REPORT_MODES = [
+      ['model', '仅模型决策（默认）'],
+      ['candidate', '强症状候选'],
+      ['rules', '规则自动登记（旧行为）'],
+    ];
+    const USER_REPORT_HINTS = {
+      model: '插件不自动登记，模型用 qa_from_user_report 判断',
+      candidate: '只有明显的短句症状进入「待确认」，不自动进入修复中',
+      rules: '关键词与分段自动建单，可能把 PRD 误当缺陷',
+    };
+    const USER_REPORT_MODE_VALUES = USER_REPORT_MODES.map(([value]) => value);
+
+    function normalizeUserReportMode(value) {
+      return USER_REPORT_MODE_VALUES.includes(value) ? value : SETTINGS_DEFAULTS.userReportMode;
+    }
 
     function normalizeSettings(raw) {
       const source = raw && typeof raw === 'object' ? raw : {};
@@ -108,6 +124,7 @@ window.__ModuleLoader__.load({
           ? source.captureToolFailures
           : SETTINGS_DEFAULTS.captureToolFailures,
         qaModeHours: clamp(source.qaModeHours, SETTINGS_DEFAULTS.qaModeHours, 1, 24),
+        userReportMode: normalizeUserReportMode(source.userReportMode),
         autoArchive: typeof source.autoArchive === 'boolean' ? source.autoArchive : SETTINGS_DEFAULTS.autoArchive,
         archiveAfterDays: clamp(source.archiveAfterDays, SETTINGS_DEFAULTS.archiveAfterDays, 1, 3650),
         autoVerify: typeof source.autoVerify === 'boolean' ? source.autoVerify : SETTINGS_DEFAULTS.autoVerify,
@@ -1603,6 +1620,7 @@ window.__ModuleLoader__.load({
       return {
         captureToolFailures: next.captureToolFailures,
         qaModeHours: String(next.qaModeHours),
+        userReportMode: next.userReportMode,
         autoArchive: next.autoArchive,
         archiveAfterDays: String(next.archiveAfterDays),
         autoVerify: next.autoVerify,
@@ -1621,6 +1639,7 @@ window.__ModuleLoader__.load({
       return {
         captureToolFailures: form.captureToolFailures === true,
         qaModeHours: clamp(form.qaModeHours, SETTINGS_DEFAULTS.qaModeHours, 1, 24),
+        userReportMode: normalizeUserReportMode(form.userReportMode),
         autoArchive: form.autoArchive === true,
         archiveAfterDays: clamp(form.archiveAfterDays, SETTINGS_DEFAULTS.archiveAfterDays, 1, 3650),
         autoVerify: form.autoVerify === true,
@@ -1699,6 +1718,14 @@ window.__ModuleLoader__.load({
         h('span', { key: 'v', className: value ? 'qag-set__on' : 'qag-muted' }, value ? '已开启' : '已关闭'),
       ]);
 
+      const selectControl = (value, onChange, label, options) => h('select', {
+        className: 'qag-select qag-set__select',
+        value,
+        disabled: busy,
+        'aria-label': label,
+        onChange: event => onChange(event.target.value),
+      }, options.map(([optionValue, optionLabel]) => h('option', { key: optionValue, value: optionValue }, optionLabel)));
+
       const row = (key, name, hint, control) => h('div', { key, className: 'qag-set__row' }, [
         h('div', { key: 'label', className: 'qag-set__label' }, [
           h('span', { key: 'n', className: 'qag-set__name' }, name),
@@ -1719,6 +1746,23 @@ window.__ModuleLoader__.load({
             'QA 模式持续小时',
             '小时',
           )),
+        ]),
+        h('div', { key: 'user-report', className: 'qag-set__card' }, [
+          h('div', { key: 'group', className: 'qag-set__group-title' }, '用户消息'),
+          h('div', { key: 'row', className: 'qag-set__row qag-set__row--stack' }, [
+            h('div', { key: 'label', className: 'qag-set__label' }, [
+              h('span', { key: 'n', className: 'qag-set__name' }, '登记方式'),
+            ]),
+            h('div', { key: 'control', className: 'qag-set__control qag-set__control--stack' }, [
+              selectControl(
+                form.userReportMode,
+                value => setForm(previous => ({ ...previous, userReportMode: value })),
+                '用户消息登记方式',
+                USER_REPORT_MODES,
+              ),
+              h('span', { key: 'h', className: 'qag-set__hint qag-set__hint--block' }, USER_REPORT_HINTS[form.userReportMode] || USER_REPORT_HINTS.model),
+            ]),
+          ]),
         ]),
         h('div', { key: 'archive', className: 'qag-set__card' }, [
           h('div', { key: 'group', className: 'qag-set__group-title' }, '归档'),
@@ -2103,6 +2147,11 @@ window.__ModuleLoader__.load({
       const bugs = useMemo(() => (snapshot && Array.isArray(snapshot.bugs) ? snapshot.bugs : []), [snapshot]);
       const muteRules = useMemo(() => (snapshot && Array.isArray(snapshot.muteRules) ? snapshot.muteRules : []), [snapshot]);
       const settings = useMemo(() => normalizeSettings(snapshot && snapshot.settings), [snapshot]);
+      const unclassified = useMemo(() => (snapshot && Array.isArray(snapshot.unclassified) ? snapshot.unclassified : []), [snapshot]);
+      const unclassifiedCount = useMemo(() => unclassified.reduce((total, item) => {
+        const count = Number(item && item.count);
+        return total + (Number.isFinite(count) ? count : 0);
+      }, 0), [unclassified]);
       useEffect(() => {
         setSelectedIds(previous => {
           if (previous.size === 0) return previous;
@@ -2680,6 +2729,15 @@ window.__ModuleLoader__.load({
           h('span', { key: 'i', className: 'qag-banner__icon' }, icon('alert', 15)),
           h('span', { key: 'm', className: 'qag-banner__text' }, `待验证队列 ${stats.verify} 条，超过预警阈值 ${settings.verifyWarnAt}，建议确认或打回`),
           h('span', { key: 'go', className: 'qag-banner__go' }, '查看待验证'),
+        ]) : null,
+
+        unclassifiedCount > 0 ? h('div', {
+          key: 'unclassified',
+          className: 'qag-banner qag-banner--warn',
+          role: 'status',
+        }, [
+          h('span', { key: 'i', className: 'qag-banner__icon' }, icon('alert', 15)),
+          h('span', { key: 'm', className: 'qag-banner__text' }, `有 ${unclassifiedCount} 条用户消息等待分类，模型可用 qa_from_user_report 判断是否登记。`),
         ]) : null,
 
         h('div', { key: 'stats', className: 'qag-stats' }, [
@@ -3331,6 +3389,10 @@ window.__ModuleLoader__.load({
 .qag-set__hint { max-width: 460px; font-size: 11.5px; line-height: 1.6; color: var(--dsw-alias-label-tertiary, #667085); }
 .qag-set__hint--block { margin: 2px 0 0; max-width: none; }
 .qag-set__control { flex: none; display: flex; align-items: center; gap: 6px; }
+.qag-set__row--stack { align-items: flex-start; }
+.qag-set__control--stack { flex-direction: column; align-items: flex-end; gap: 5px; }
+.qag-set__control--stack .qag-set__hint { max-width: 360px; text-align: right; }
+.qag-set__select { min-width: 190px; max-width: 100%; }
 .qag-set__switch { white-space: nowrap; }
 .qag-set__on { color: var(--dsw-alias-state-success-primary, #067647); font-weight: 500; }
 .qag-set__number { display: inline-flex; align-items: center; gap: 6px; }
@@ -3347,6 +3409,8 @@ window.__ModuleLoader__.load({
 .qag-set__msg.is-error { color: var(--dsw-alias-state-error-primary, #b42318); }
 @media (max-width: 720px) {
   .qag-set__row { align-items: flex-start; flex-direction: column; gap: 8px; }
+  .qag-set__control--stack { align-items: flex-start; }
+  .qag-set__control--stack .qag-set__hint { text-align: left; }
   .qag-set__grid { grid-template-columns: minmax(0, 1fr); }
 }
 .qag-banner { flex: none; display: flex; align-items: center; gap: 8px; margin: 10px 20px 0; padding: 8px 12px; border-radius: 8px;

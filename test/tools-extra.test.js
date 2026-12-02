@@ -244,6 +244,31 @@ test('qa_begin_fix never creates a defect', async () => {
   });
 });
 
+test('qa_list_bugs reminds about unclassified user messages until the model classifies them', async () => {
+  const dir = await tempDir('qa-tools-waiting-');
+  const { ctx, tools, listeners, cleanup } = makeContext();
+  await apply(ctx, { dataDir: dir, autoCapture: true, backfillOnStart: false });
+  try {
+    const session = { id: 's1', header: { cwd: 'D:\\demo' }, snapshotEvents: () => [] };
+    for (const fn of listeners.get('session/created') || []) fn(session);
+    for (const fn of listeners.get('session/event') || []) fn(session, {
+      type: 'user/message',
+      data: { source: { kind: 'user' }, content: [{ type: 'text', text: '登录接口报错了' }] },
+      time: Date.now(),
+    });
+    const listed = await tools.get('qa_list_bugs').execute({}, execFor(session));
+    assert.match(listed.message, /未分类/);
+
+    await tools.get('qa_from_user_report').execute({ report: '登录接口报错了', kind: 'bug' }, execFor(session));
+    const after = await tools.get('qa_list_bugs').execute({}, execFor(session));
+    assert.doesNotMatch(after.message, /未分类/);
+  } finally {
+    cleanup();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    await cleanupDir(dir);
+  }
+});
+
 test('qa_mark_fixed moves to 待验证 by default and schedules a quiet close when verified', async () => {
   await withPlugin(async ({ tools }) => {
     const capture = tools.get('qa_capture');

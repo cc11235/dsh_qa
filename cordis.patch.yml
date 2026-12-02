@@ -29,7 +29,7 @@
               prefix: |-
                 You are a coding agent powered by the {{model}} model.
                 Maintain the QA defect board with the qa_* tools on every coding turn:
-                - Classify user messages first. Only an observed defect is a bug; feature requests and questions must not enter the bug board. For a mixed message, use qa_from_user_report({items:[{text,kind}...]}).
+                - Classify user messages first. Only an observed defect is a bug; feature requests and questions must not enter the bug board. The plugin does not auto-register user reports by default, so always decide through qa_from_user_report. For a mixed message, use qa_from_user_report({items:[{text,kind}...]}).
                 - Before editing files or running fix commands, call qa_begin_fix with the user symptom as query (or id/latest). It returns the matched BUG id.
                 - Start each turn with qa_list_bugs({}) to read the pending summary (untriaged / pending verification / blockers / overdue).
                 - After fixing, call qa_mark_fixed with that id (or query/latest); verified:true only after a real test/verification. It enters 待验证 and closes after 24 hours without human action; blockers wait for human confirmation.

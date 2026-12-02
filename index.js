@@ -35,6 +35,7 @@ const API_BASE = '/api/qa-guardian';
 const ANNOUNCEMENT = `【QA 缺陷追踪 · 请主动维护状态】
 每轮开始先 qa_list_bugs({}) 看待办摘要（待分诊 / 待验证 / 致命 / 超期），有则先处理。
 先判断用户消息类型：只有「实际发生的缺陷」才进看板；功能需求/新增能力/提问不是 bug，请用 qa_from_user_report({report, kind:'feature'|'question'}) 明确跳过，不要登记为缺陷。
+插件默认不会自动把用户消息登记为缺陷，由你调用 qa_from_user_report 决定。不必每轮分类：只有 qa_list_bugs 提示「未分类」，或用户消息明显描述故障（报错/没反应/数据不对等）时才需要处理；闲聊、确认、指令、需求与提问直接正常回复，不需要调用工具。
 一条消息混有 bug 和需求时，用 qa_from_user_report({items:[{text, kind}...]}) 拆开逐条分类，只有 kind:'bug' 的进看板。
 修 bug 时按下面流程调用工具，不要依赖自动兜底：
 1. 用户报告实际缺陷 → qa_from_user_report({report, title?, severity?, kind:'bug'})。
@@ -284,6 +285,8 @@ export async function apply(ctx, rawConfig = {}) {
       contextFor: () => ({ tracker: null, workspace: '', workspaceName: '未归类', sessionId: '', sessionTitle: '' }),
       latestWorkspace: () => '',
       summary: () => [],
+      unclassifiedSummary: () => [],
+      markClassified: () => {},
     }
     : new Capture({ store, config, log });
   let sessionQuery = null;
@@ -322,6 +325,7 @@ export async function apply(ctx, rawConfig = {}) {
       projects,
       activity: store.activity(null, 160),
       sessions: capture.summary(),
+      unclassified: capture.unclassifiedSummary(),
       settings: store.settings(),
       updatedAt: new Date().toISOString(),
     };
@@ -743,6 +747,7 @@ export async function apply(ctx, rawConfig = {}) {
     async execute(args, exec) {
       const input = args && typeof args === 'object' ? args : {};
       const context = capture.contextFor(exec && exec.agent);
+      capture.markClassified(context.sessionId);
       const lines = [];
       const found = Array.isArray(input.found) ? input.found.slice(0, 20) : [];
       const fixed = Array.isArray(input.fixed) ? input.fixed.slice(0, 20) : [];
@@ -863,6 +868,7 @@ export async function apply(ctx, rawConfig = {}) {
     async execute(args, exec) {
       const input = args && typeof args === 'object' ? args : {};
       const context = capture.contextFor(exec && exec.agent);
+      capture.markClassified(context.sessionId);
       const rawItems = Array.isArray(input.items) ? input.items.slice(0, 20) : [];
       const report = cleanTitle(input.report, '');
       if (rawItems.length === 0 && !report) return { ok: false, message: '用户反馈内容不能为空' };
@@ -1124,11 +1130,17 @@ export async function apply(ctx, rawConfig = {}) {
       describe('已超期', pending.overdue);
       describe('修复中停滞', pending.staleProgress);
       const pendingText = pendingParts.length > 0 ? `\n待办：${pendingParts.join('；')}` : '';
+      const waiting = capture.unclassifiedSummary()
+        .filter(item => !context.workspace || item.workspace === context.workspace);
+      const waitingCount = waiting.reduce((total, item) => total + item.count, 0);
+      const waitingText = waitingCount > 0
+        ? `\n未分类：暂有 ${waitingCount} 条用户消息等待判断（示例：${clip(waiting[0].examples[0] || '', 60)}）；请先调用 qa_from_user_report 分类，不要默认当成缺陷。判断为需求/提问/闲聊时用 kind:'feature' 或 'question' 跳过即可。`
+        : '';
       if (bugs.length === 0) {
-        return { ok: true, message: `当前工作区没有匹配的缺陷。${pendingText}` };
+        return { ok: true, message: `当前工作区没有匹配的缺陷。${pendingText}${waitingText}` };
       }
       const lines = bugs.map(bug => `${statusLine(bug)}（${SEVERITY_LABELS[bug.severity] || bug.severity}）`);
-      return { ok: true, message: `共 ${bugs.length} 条缺陷：\n${lines.join('\n')}${pendingText}`, lines };
+      return { ok: true, message: `共 ${bugs.length} 条缺陷：\n${lines.join('\n')}${pendingText}${waitingText}`, lines };
     },
   };
 

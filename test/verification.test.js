@@ -41,6 +41,9 @@ test('verification settings are normalized and clamped', () => {
   assert.equal(normalized.captureToolFailures, false);
   assert.equal(normalized.qaModeHours, 2);
   assert.equal(normalizeSettings({ qaModeHours: 99 }).qaModeHours, 24);
+  assert.equal(normalized.userReportMode, 'model');
+  assert.equal(normalizeSettings({ userReportMode: 'candidate' }).userReportMode, 'candidate');
+  assert.equal(normalizeSettings({ userReportMode: 'bogus' }).userReportMode, 'model');
 });
 
 test('settings survive a reload and partial patches merge', async () => {
