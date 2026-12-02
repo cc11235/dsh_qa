@@ -49,7 +49,7 @@ Only DSH session events are read; no extra model request is made.
 | The same workspace and error signature appear again | Increment occurrence; reopen a closed or verified defect |
 | The signature is muted | Increment the rule hit counter only; resume capture when the rule expires or is removed |
 | A failed check/runtime command succeeds on rerun | Move the matching defect to `Verify` |
-| A user message describes a real symptom such as “did not start”, “no response”, “cannot”, “error”, “wrong value”, “data is 0”, “includes another tenant”, “redirects to localhost” | Record a user report in `Open`; merge similar reports in the same session |
+| The model calls `qa_from_user_report` and decides the message is a real defect | Record a user report in `Open`; merge similar reports in the same session. Not auto-registered by default; unclassified messages only surface as a pending reminder |
 | The user says “fixed”, “works now”, “resolved” | Close the most recent active defect in that session |
 | A `git commit` subject matching `fix(scope): ...` links to an existing defect | Attach Git commit evidence and move it to `Verify` |
 | Assistant text contains an explicit bug/fix statement (requires `captureAssistant`) | Extract a candidate or advance status; disabled by default, and historical backfill obeys the same switch |
@@ -148,7 +148,7 @@ Archiving hides records without deleting them, which keeps closed or ignored def
 
 `Pending → Open → In progress → Verify → Closed`, plus `Cannot reproduce`, `Duplicate` and `Ignored`. Every transition records time, actor and note. A `Duplicate` or `Cannot reproduce` record that receives a fresh user report in the same project reopens as `Open`; when the duplicate was merged, the report lands on its master.
 
-- **User report**: enters `Open` directly; no manual confirmation.
+- **User report**: classified by the model; only a `qa_from_user_report` call records it in `Open`. The plugin never turns user text into a defect on its own; unclassified messages appear as a pending reminder in `qa_list_bugs` and as a panel banner. Switch the setting to strong-symptom candidates or legacy rules if you prefer automatic capture.
 - **Automatic capture**: tool/build candidates enter `Pending`.
 - **Fix start**: `qa_begin_fix`, the first effective action or an actual file edit moves the defect to `In progress` with a **Robot fixing** label.
 - **Fix complete**: `qa_mark_fixed`; `verified:true` enters `Verify` and closes after 24 hours without human action (blockers need human confirmation); a successful rerun or a matching Git fix commit also moves it to `Verify`.
@@ -259,7 +259,7 @@ Override the `qa-guardian` row in the profile `cordis.patch.yml`:
     currentUser: ""          # empty = DSH account name, OS username fallback; set to force an override
 ```
 
-The fix-completion and capture thresholds are not row config: adjust them in the panel settings (gear beside the panel title), which also holds auto-archive limits. They live in the `settings` field of `data.json`, override the defaults above, and survive a restart.
+The fix-completion and capture thresholds are not row config: adjust them in the panel settings (gear beside the panel title), which also holds the user-report mode and auto-archive limits. They live in the `settings` field of `data.json`, override the defaults above, and survive a restart.
 
 ## Data and permissions
 
@@ -275,6 +275,9 @@ The fix-completion and capture thresholds are not row config: adjust them in the
 - Muting matches signatures exactly; volatile output (for example random temp paths) may slip past a rule, so check hit counts in the rule dialog.
 - User-report extraction is conservative about requirements, design questions and configuration notes; very short or implicit reports may be missed. Use `qa_from_user_report` to add them.
 - Assistant-text extraction is off by default; when enabled it can still misclassify plans or documentation.
+- User messages are classified by the model by default; when the model does not call the tool the plugin only reminds, so PRDs, requirements and questions are not mistaken for defects. Strong-symptom candidates or legacy rules remain available as a fallback.
+- No per-turn classification is needed: the plugin only raises a candidate when a message looks like a defect, so chat, confirmations, instructions, requirements and questions never create a reminder; only the latest candidate waits.
+- Structured documents (PRDs, research notes, plans) are treated as requirements and are not split into defects; only text that carries a direct symptom or an error trace is recorded as a bug.
 - Backfill covers top-level sessions in the recent window and skips subagent and delegated-review sessions to avoid quoting review context.
 - Live capture also skips subagent and delegated sessions: their prompts never become user reports, and their tool failures stay out of the board.
 - Git parsing covers conventional fix commits in the current session only. Historical `git log` is not scanned, and messages such as “fix login” require an explicit `commit` argument.
