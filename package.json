@@ -1,8 +1,15 @@
 {
   "name": "dsh-qa-guardian",
-  "version": "0.2.2",
-  "private": true,
+  "version": "0.2.3",
   "description": "QA Guardian: automatic defect capture, kanban, bug list and status tracking for DeepSeek Harness.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cc11235/dsh_qa.git"
+  },
+  "homepage": "https://github.com/cc11235/dsh_qa#readme",
+  "bugs": {
+    "url": "https://github.com/cc11235/dsh_qa/issues"
+  },
   "type": "module",
   "main": "index.js",
   "icon": "icon.svg",
@@ -38,10 +45,7 @@
   },
   "dsh": {
     "bundle": {
-      "patch": [
-        "./cordis.patch.yml",
-        "./preset/coding-qa/cordis.patch.yml"
-      ]
+      "patch": "./cordis.patch.yml"
     },
     "client": {
       "platform": "web",

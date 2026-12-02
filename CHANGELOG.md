@@ -23,6 +23,8 @@
 - 单条删除、批量删除和清理都会先生成数据备份，并清理合并关系中的悬空引用。
 - 捕获口径：日常开发中 DSH 自己跑构建/测试/运行的失败不再登记为缺陷，只记录功能缺陷、用户要求做 QA 以及全面测试中发现的问题；设置页可开关「捕获开发过程中的命令失败」，并配置 QA 模式持续时长。
 - 看板每一列列头新增「全选本列」复选框，可单独选中某个状态的全部缺陷；原有的「全选当前看板」保留。
+- 安全：面板 API 的 URL 解析改用 `localhost` 基址（仅解析、不发请求），回环地址与主机允许列表集中为常量并注明用途；补充非回环地址、跨站请求与非法 Host 的拒绝用例。
+- 打包规范：bundle patch 合并为单个 `cordis.patch.yml`（`dsh.bundle.patch` 使用字符串形式），移除 `private` 并补充 `repository` / `homepage` / `bugs` 元数据，许可证文件补齐行尾换行，便于社区目录校验通过。
 - 归档：已关闭 / 已忽略超过默认 30 天自动归档，也可手动归档；列表新增「已归档」筛选与批量恢复。归档不删除记录，导出与备份仍包含全部数据，归档项不计入看板、统计与待办。
 
 #### 修复
@@ -40,7 +42,7 @@
 
 #### 验证
 
-- `npm test`：247 个测试通过。
+- `npm test`：248 个测试通过。
 
 ### English
 
@@ -63,6 +65,7 @@
 - Single delete, bulk delete and cleanup back up the data file first and prune dangling merge links.
 - Capture policy: build/test/run failures from ordinary development no longer create defects; only functional defects, user-requested QA and comprehensive-test findings are recorded. The settings page toggles failure capture and sets how long a QA request stays active.
 - Each board column header now has a select-column checkbox, so one column can be selected in one click; the board-wide select-all remains.
+- Security: the panel API parses request URLs against a `localhost` base (parsing only, no request), and the loopback address/host allowlists live in documented constants; tests cover rejection of non-loopback addresses, cross-site requests and foreign hosts.
 - Archive: closed/ignored defects are archived after 30 quiet days by default (or manually); the list gains an archived filter and bulk restore. Archiving never deletes records, export and backups keep everything, and archived items are excluded from the board, stats and pending work.
 
 #### Fixed
@@ -80,7 +83,7 @@
 
 #### Verification
 
-- `npm test`: 247 tests passed.
+- `npm test`: 248 tests passed.
 
 ## 0.2.2 - 2026-11-27
 
