@@ -559,6 +559,22 @@ test('state exposes verification settings and the settings action patches them',
   });
 });
 
+test('panel routes reject non-loopback, foreign hosts and cross-site requests', async () => {
+  await withApi(async ({ routes }) => {
+    const state = routeOf(routes, '/state');
+    const blockedAddress = await invokeRoute(state, { remoteAddress: '10.1.2.3' });
+    assert.equal(blockedAddress.res.statusCode, 403);
+    const blockedHost = await invokeRoute(state, { host: 'evil.example:80' });
+    assert.equal(blockedHost.res.statusCode, 403);
+    const crossSite = await invokeRoute(state, { headers: { 'sec-fetch-site': 'cross-site' } });
+    assert.equal(crossSite.res.statusCode, 403);
+    const allowed = await invokeRoute(state, { host: 'localhost:50739' });
+    assert.equal(allowed.res.statusCode, 200);
+    const exportBlocked = await invokeRoute(routeOf(routes, '/export'), { remoteAddress: '10.1.2.3' });
+    assert.equal(exportBlocked.res.statusCode, 403);
+  });
+});
+
 test('archive and unarchive move defects in and out of the archived view', async () => {
   await withApi(async ({ routes }) => {
     const action = routeOf(routes, '/action');
