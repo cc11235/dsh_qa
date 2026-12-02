@@ -317,14 +317,22 @@ icon.svg                       插件图标
 test/                          提取、存储与工具集成测试
 ```
 
+## 安装
+
+```bash
+dsh plugin --profile <profile> add dsh-qa-guardian
+```
+
+也可以在插件管理里搜索安装。安装或更新包含预设的 bundle 后，需要新建会话才能在选择器里看到「编码与缺陷追踪」预设。
+
+开发时还可以把仓库以本地目录链接进 profile：**插件管理 → 添加插件 → 选择本目录**，或在已授权环境使用 `plugin_manager` 的 `install_bundle`。
+
 ## 开发
 
 ```bash
 npm test
 # 或 node --test
 ```
-
-插件以本地目录方式安装：**插件管理 → 添加插件 → 选择本目录**，或在已授权环境使用 `plugin_manager` 的 `install_bundle`。安装或更新包含预设的 bundle 后，需要新建会话才能在选择器里看到「编码与缺陷追踪」预设。
 
 ## 许可证
 

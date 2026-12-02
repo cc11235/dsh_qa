@@ -309,6 +309,16 @@ test/                          Unit and integration tests
 - [CHANGELOG](CHANGELOG.md)
 - [LICENSE](LICENSE)
 
+## Install
+
+```bash
+dsh plugin --profile <profile> add dsh-qa-guardian
+```
+
+You can also search for it in the plugin manager. After installing or updating a bundle that contains a preset, create a new session to see **Coding and defect tracking** in the preset selector.
+
+During development you can link the repository into a profile instead: **Plugin manager → Add plugin → Select this directory**, or `plugin_manager` `install_bundle` in an authorized environment.
+
 ## Development
 
 ```bash
@@ -316,8 +326,6 @@ npm test
 # or
 node --test
 ```
-
-Install from a local directory through **Plugin manager → Add plugin → Select this directory**, or use `plugin_manager` `install_bundle` in an authorized environment. After installing or updating a bundle that contains a preset, create a new session to see **Coding and defect tracking** in the preset selector.
 
 ## License
 
