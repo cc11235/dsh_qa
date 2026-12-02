@@ -1,6 +1,36 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — 2026-12-02
+
+### 中文
+
+#### 新增
+
+- 用户消息登记方式可配置：默认仅模型决策（`qa_from_user_report`），可选强症状候选（进入「待确认」）或规则自动登记（旧行为）；未分类消息在 `qa_list_bugs` 待办摘要与面板横幅提示。无需每轮分类：只有疑似缺陷的消息才会提示，闲聊、确认、指令、需求与提问不产生提醒，且只保留最近一条候选。
+
+#### 修复
+
+- 结构化文档（PRD、调研笔记、方案）不再被按行拆成多条用户缺陷；含直接故障描述或错误堆栈的长文仍按缺陷处理。
+
+#### 验证
+
+- `npm test`：256 个测试通过。
+
+### English
+
+#### Added
+
+- User-report registration mode: model-driven by default (`qa_from_user_report`), with strong-symptom candidates (enter `Pending`) or legacy rules as options; unclassified messages appear as pending reminders in `qa_list_bugs` and as a panel banner. No per-turn classification: only messages that look like defects raise a reminder, and only the latest one waits.
+
+#### Fixed
+
+- Structured documents (PRDs, research notes, plans) are treated as requirements and are no longer split into user defects; text carrying a direct symptom or an error trace still counts.
+
+#### Verification
+
+- `npm test`: 256 tests passed.
+
+## 0.2.3 — 2026-12-02
 
 ### 中文
 
@@ -26,7 +56,6 @@
 - 安全：面板 API 的 URL 解析改用 `localhost` 基址（仅解析、不发请求），回环地址与主机允许列表集中为常量并注明用途；补充非回环地址、跨站请求与非法 Host 的拒绝用例。
 - 打包规范：bundle patch 合并为单个 `cordis.patch.yml`（`dsh.bundle.patch` 使用字符串形式），移除 `private` 并补充 `repository` / `homepage` / `bugs` 元数据，许可证文件补齐行尾换行，便于社区目录校验通过。
 - 归档：已关闭 / 已忽略超过默认 30 天自动归档，也可手动归档；列表新增「已归档」筛选与批量恢复。归档不删除记录，导出与备份仍包含全部数据，归档项不计入看板、统计与待办。
-- 用户消息登记方式可配置：默认仅模型决策（`qa_from_user_report`），可选强症状候选（进入「待确认」）或规则自动登记（旧行为）；未分类消息在 `qa_list_bugs` 待办摘要与面板横幅提示，不再自动把 PRD 当成缺陷。无需每轮分类：只有疑似缺陷的消息才会提示，闲聊、确认、指令、需求与提问不产生提醒，且只保留最近一条候选。
 
 #### 修复
 
@@ -40,7 +69,6 @@
 - 归档主缺陷时同时归档其合并出的重复项，避免出现指向隐藏主缺陷的可见记录。
 - 已归档记录不再吸收同签名的工具失败，复现时新建记录。
 - 多实例合并时保留归档标记，并发编辑不会让已归档记录重新回到看板。
-- 结构化文档（PRD、调研笔记、方案）不再被按行拆成多条用户缺陷；含直接故障描述或错误堆栈的长文仍按缺陷处理。
 
 #### 验证
 
@@ -69,7 +97,6 @@
 - Each board column header now has a select-column checkbox, so one column can be selected in one click; the board-wide select-all remains.
 - Security: the panel API parses request URLs against a `localhost` base (parsing only, no request), and the loopback address/host allowlists live in documented constants; tests cover rejection of non-loopback addresses, cross-site requests and foreign hosts.
 - Archive: closed/ignored defects are archived after 30 quiet days by default (or manually); the list gains an archived filter and bulk restore. Archiving never deletes records, export and backups keep everything, and archived items are excluded from the board, stats and pending work.
-- User-report registration mode: model-driven by default (`qa_from_user_report`), with strong-symptom candidates (enter `Pending`) or legacy rules as options; unclassified messages appear as pending reminders in `qa_list_bugs` and as a panel banner, so PRDs are no longer auto-registered as defects.
 
 #### Fixed
 
