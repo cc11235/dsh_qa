@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### 中文
+
+#### 修复
+
+- 只读 / 调试命令（`tail`、`cat`、`grep`、`git log` 等）的失败不再登记为缺陷；即使日志内容包含 `Traceback`、`RuntimeError` 与源码位置，也只说明 DSH 在调试或查看日志。
+
+#### 验证
+
+- `npm test`：257 个测试通过。
+
+### English
+
+#### Fixed
+
+- Failures of read-only/debug commands (`tail`, `cat`, `grep`, `git log`, …) no longer create defects; a `Traceback`/`RuntimeError` with source locations in that output only means DSH was debugging or reading logs.
+
+#### Verification
+
+- `npm test`: 257 tests passed.
+
 ## 0.3.0 — 2026-12-02
 
 ### 中文

@@ -44,6 +44,7 @@ Only DSH session events are read; no extra model request is made.
 
 | Signal | Result |
 | --- | --- |
+| A read-only/debug command (`tail`, `head`, `cat`, `grep`, `sed`, `git log`, …) fails | Not captured; a stack trace in that output only means DSH was debugging or reading logs |
 | A project check (`npm test`, `pnpm build`, `tsc`, `pytest`, `go test`, `dotnet build`, lint, etc.) exits non-zero with a real error/test failure | Not captured by default; create or merge a defect in `Pending` only with the capture switch on or inside a QA session |
 | A project runtime command (`node`, `python`, `go run`, `npm run dev`, etc.) throws with a stack pointing into project source | Same as above: only with the capture switch on or inside a QA session |
 | The same workspace and error signature appear again | Increment occurrence; reopen a closed or verified defect |
