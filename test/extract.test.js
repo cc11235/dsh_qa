@@ -167,6 +167,25 @@ test('analyzeToolResult rejects harness, environment, cancellation and empty fai
   }
 });
 
+test('read-only log inspection never becomes a defect', () => {
+  const traceback = 'Traceback (most recent call last):\n'
+    + '  File "app/main.py", line 42, in run\n'
+    + '    raise RuntimeError(\n'
+    + 'RuntimeError: boom\n[exit code: 1]';
+  for (const command of [
+    'cd "/d/demo" && tail -60 logs/error.log 2>/dev/null | tail -40',
+    'grep -n "Error" logs/app.log',
+    'git log --oneline -5',
+  ]) {
+    assert.equal(analyzeToolResult({
+      tool: 'ops_bash',
+      args: { command },
+      text: traceback,
+      isError: true,
+    }), null, command);
+  }
+});
+
 test('analyzeToolResult keeps a failing script_path only with project evidence', () => {
   const captured = analyzeToolResult({
     tool: 'ops_bash',
