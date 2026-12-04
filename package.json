@@ -1,6 +1,6 @@
 {
   "name": "dsh-qa-guardian",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "QA Guardian: automatic defect capture, kanban, bug list and status tracking for DeepSeek Harness.",
   "repository": {
     "type": "git",
